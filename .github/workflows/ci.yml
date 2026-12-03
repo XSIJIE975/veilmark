@@ -126,7 +126,8 @@ jobs:
       - name: gen → embed → extract → attack → recover → robustness → sweep
         run: |
           set -euo pipefail
-          V=target/release/veilmark
+          # Absolute: the script cd's into a temp directory below.
+          V="$GITHUB_WORKSPACE/target/release/veilmark"
           mkdir -p /tmp/vm && cd /tmp/vm
           $V gen -o original.png --size 640x480
           $V inspect --input original.png
