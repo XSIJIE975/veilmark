@@ -170,21 +170,33 @@ wasm32) and only engages above 8 192 blocks.
 | Job | What it runs |
 |---|---|
 | `rust` (ubuntu + windows) | fmt check, clippy `-D warnings`, workspace tests (release), core without default features, install `wasm-bindgen-cli` 0.2.130, wasm32 tests |
+| `msrv` | `cargo check --workspace --all-targets --locked` on the declared `rust-version` |
 | `wasm` | wasm-pack build + **size budget**: gzip ≤ 64 KiB |
 | `web` | wasm build, `npm install && npm run build && npm test` |
-| `cli` | full command-line round trip including recovery and the sweep |
+| `examples` | builds the package, checks the plain `<script>` example, builds all three Vite examples (catches SFC/TS and `.d.ts` drift) |
+| `cli` | full command-line round trip: gen → embed → extract → attack → recover → robustness → sweep → bench |
+
+`.github/workflows/version.yml` (push to `main`) opens the changesets version
+PR; `.github/workflows/release.yml` (tag `v*`, or manual dispatch with a dry
+run by default) publishes to npm + crates.io. Operator steps and the required
+repository settings: [`docs/releasing.md`](releasing.md).
 
 ## Release checklist
+
+Versions are managed by changesets; do not edit them by hand.
 
 1. `cargo fmt --all --check`, clippy, all tests, web tests, CI green.
 2. Regenerate `docs/robustness.md` numbers and the README table on a quiet
    machine.
-3. Bump `version` in the workspace `Cargo.toml`; `CHANGELOG.md` entry.
-4. `web/package.json` version must match the workspace version (the wasm
-   package version is the workspace one).
-5. Confirm the crate/npm names are still free before publishing (not verified
-   yet — see ADR-0001 consequences).
-6. Tag; attach the sizes (wasm raw/gzip, IIFE) to the release notes.
+3. `npm run changeset` → choose `patch` / `minor` / `major` → commit it.
+4. `Version packages` opens a PR running `changeset version` +
+   `scripts/sync-versions.mjs` (Cargo.toml, web/package.json, Cargo.lock).
+   Review and merge it.
+5. Push the tag: `git tag v0.1.1 && git push origin v0.1.1`. `Release` builds,
+   tests, publishes to npm and crates.io in dependency order (idempotent) and
+   creates the GitHub release.
+6. Rehearse with `DRY_RUN=1 node scripts/release.mjs` locally, or run the
+   workflow with `dry_run: true`.
 
 ## Debugging aids
 

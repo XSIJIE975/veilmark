@@ -57,7 +57,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: jetli/wasm-pack-action@v2
+      - uses: taiki-e/install-action@wasm-pack
       - name: Build wasm
         run: wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
       - name: Size budget (gzip ≤ 64 KiB)
@@ -75,7 +75,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: jetli/wasm-pack-action@v2
+      - uses: taiki-e/install-action@wasm-pack
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -96,7 +96,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: jetli/wasm-pack-action@v2
+      - uses: taiki-e/install-action@wasm-pack
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -135,7 +135,9 @@ jobs:
           if $V extract -i original.png --block-seed 1234 --payload-seed 5678; then echo "clean image must not decode"; exit 1; fi
           $V attack -i marked.png -a jpeg:40 --block-seed 1234 --payload-seed 5678
           $V attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png --block-seed 1234 --payload-seed 5678
-          $V attack -i marked.png -a croponly:0.1 --save leaked.png --block-seed 1234 --payload-seed 5678
+          # Exit code 3 ("not detected") is expected here: a bare crop breaks the
+          # grid, and the point is to produce the input for `recover` below.
+          $V attack -i marked.png -a croponly:0.1 --save leaked.png --block-seed 1234 --payload-seed 5678 || test $? -eq 3
           $V recover --original original.png -i leaked.png -o recovered.png
           $V extract -i recovered.png --block-seed 1234 --payload-seed 5678
           $V robustness -i original.png --payload "user-10086|doc-908" --compare-plain --block-seed 1234 --payload-seed 5678
