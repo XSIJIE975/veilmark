@@ -99,9 +99,31 @@ for (const name of crates) {
   let published = false;
   for (let attempt = 1; attempt <= 6 && !published; attempt += 1) {
     try {
-      run('cargo', ['publish', '-p', name, '--registry', 'crates-io', '--locked']);
+      // Capture instead of inherit so a failure can be classified below.
+      const out = execFileSync(
+        'cargo',
+        ['publish', '-p', name, '--registry', 'crates-io', '--locked'],
+        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      if (out.trim()) console.log(out.trim());
       published = true;
-    } catch {
+    } catch (err) {
+      const output = `${err.stdout ?? ''}\n${err.stderr ?? ''}`;
+      console.error(output.trim());
+      // Index propagation ("no matching package") is transient; an
+      // unverified email, a bad token or a taken name is not — retrying it
+      // just wastes two minutes and buries the real message.
+      const transient = [
+        /no matching package/i,
+        /failed to select a version/i,
+        /could not connect/i,
+        /timed? ?out/i,
+        /status 5\d\d/i,
+      ].some((re) => re.test(output));
+      if (!transient) {
+        console.error(`${name}: non-retryable failure (see above); stopping`);
+        process.exit(1);
+      }
       if (attempt === 6) throw new Error(`cargo publish ${name} failed after 6 attempts`);
       console.log(`retrying ${name} in 20 s (index propagation)…`);
       sleep(20_000);

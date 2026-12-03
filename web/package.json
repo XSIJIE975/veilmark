@@ -7,7 +7,7 @@
   "homepage": "https://github.com/XSIJIE975/veilmark#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/XSIJIE975/veilmark"
+    "url": "git+https://github.com/XSIJIE975/veilmark.git"
   },
   "keywords": [
     "watermark",
