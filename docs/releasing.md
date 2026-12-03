@@ -48,12 +48,23 @@ to OIDC so there is no token to rotate:
 
 1. npmjs.com → package `veilmark` → **Settings → Trusted publishing → Add
    trusted publisher**;
-2. Publisher **GitHub Actions**, organization/user `XSIJIE975`, repository
-   `veilmark`, workflow filename `release.yml`, environment empty;
+2. fill exactly — **these fields cannot be edited after creation**:
+
+   | Field | Value |
+   |---|---|
+   | Publisher | GitHub Actions |
+   | Organization or user | `XSIJIE975` |
+   | Repository | `veilmark` |
+   | Workflow filename | `release.yml` |
+   | Environment name | empty |
+   | Allowed actions | **Allow npm publish** (dist-tag not needed) |
+
 3. revoke the granular token and delete the `NPM_TOKEN` secret.
 
-`release.yml` already requests `id-token: write` and upgrades npm to 11, so
-`npm publish` picks up the OIDC flow with no code change.
+`release.yml` requests `id-token: write`, upgrades npm to 11, and writes the
+`.npmrc` auth line **only when `NPM_TOKEN` exists** — so the same workflow
+publishes with a token today and with OIDC after the secret is deleted, no
+code change.
 
 ### 3. Branch protection (recommended)
 

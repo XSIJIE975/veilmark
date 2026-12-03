@@ -43,18 +43,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          # No registry-url: it would write a `${NODE_AUTH_TOKEN}` placeholder
+          # into .npmrc, which breaks the OIDC path when the secret is absent.
       - name: Install release tooling
         run: npm ci
       # npm 11.5+ is required for Trusted Publishing (OIDC); harmless with a token.
       - name: Upgrade npm
         run: npm install --global npm@11
+      # Two supported auth modes, chosen by whether the secret exists:
+      #   NPM_TOKEN set   -> classic token (works today)
+      #   NPM_TOKEN unset -> npm Trusted Publishing (OIDC, no token to rotate)
+      - name: Configure npm auth
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" >> "$HOME/.npmrc"
+            echo "npm auth: token"
+          else
+            echo "npm auth: OIDC (trusted publishing)"
+          fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Release
         run: node scripts/release.mjs
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
