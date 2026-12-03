@@ -19,6 +19,9 @@ on:
 
 permissions:
   contents: write
+  # Trusted Publishing: lets `npm publish` exchange a GitHub OIDC token for
+  # short-lived registry credentials once it is configured on npmjs.com.
+  id-token: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -43,6 +46,9 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Install release tooling
         run: npm ci
+      # npm 11.5+ is required for Trusted Publishing (OIDC); harmless with a token.
+      - name: Upgrade npm
+        run: npm install --global npm@11
       - name: Release
         run: node scripts/release.mjs
         env:

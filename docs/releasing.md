@@ -24,17 +24,46 @@ command line with a normal `repo` token.
 | Secret | What it is | How to get it |
 |---|---|---|
 | `CARGO_REGISTRY_TOKEN` | crates.io API token | crates.io → Account Settings → API Tokens → New Token, scopes **publish-new** and **publish-update**, restricted to the five `veilmark-*` crate names |
-| `NPM_TOKEN` | npm automation token | npmjs.com → Access Tokens → Generate New Token → **Automation**; the `veilmark` package must exist or be creatable by that account |
+| `NPM_TOKEN` | npm **Granular Access Token** (classic Automation tokens are being retired) | see below |
+| `GITHUB_TOKEN` | provided by Actions | no secret needed |
 
-`GITHUB_TOKEN` is provided by Actions; no secret is needed for it.
+**Creating `NPM_TOKEN`** (npmjs.com → Access Tokens → Generate New Token → Granular Access Token):
+
+| Field | Value |
+|---|---|
+| Token name | `veilmark-github-actions` |
+| Bypass two-factor authentication | **checked** — CI cannot answer an OTP |
+| Permissions | **Read and write (publish and stage)** — `stage only` cannot publish |
+| Select packages | **All packages** for the first release (`veilmark` does not exist yet, so it cannot be selected) |
+| Organizations | No access |
+| Expiration | **90 days** (the maximum for write tokens) |
+
+After the first successful publish, tighten it: a token with **Only select
+packages and scopes → `veilmark`** (or Trusted Publishing, below).
+
+### Trusted Publishing (recommended after the first release)
+
+A granular token expires within 90 days. Once `veilmark` exists on npm, switch
+to OIDC so there is no token to rotate:
+
+1. npmjs.com → package `veilmark` → **Settings → Trusted publishing → Add
+   trusted publisher**;
+2. Publisher **GitHub Actions**, organization/user `XSIJIE975`, repository
+   `veilmark`, workflow filename `release.yml`, environment empty;
+3. revoke the granular token and delete the `NPM_TOKEN` secret.
+
+`release.yml` already requests `id-token: write` and upgrades npm to 11, so
+`npm publish` picks up the OIDC flow with no code change.
 
 ### 3. Branch protection (recommended)
 
-**Settings → Branches → Add rule** for `main`:
+**Settings → Rules → New branch ruleset** (or **Settings → Branches → Add
+rule**) for `main`:
 
 - require a pull request before merging;
-- require the `CI` checks to pass (`Rust (ubuntu-latest)`, `MSRV`, `wasm
-  bundle`, `Web package`, `Examples build`, `CLI end-to-end`);
+- require the `CI` checks to pass (`Rust (ubuntu-latest)`, `Rust
+  (windows-latest)`, `MSRV (rust-version)`, `wasm bundle + size budget`,
+  `Web package`, `Examples build`, `CLI end-to-end`);
 - require branches to be up to date.
 
 This keeps the version PR from merging on a broken tree.
