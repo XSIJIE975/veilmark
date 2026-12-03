@@ -114,6 +114,18 @@ jobs:
             echo "::endgroup::"
           done
 
+  release-scripts:
+    name: Release scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The publish path runs only in Release; these tests are the only place
+      # its guards (version ordering, idempotency) are exercised before that.
+      - run: npm test
+
   cli:
     name: CLI end-to-end
     runs-on: ubuntu-latest

@@ -2,7 +2,10 @@ name: Release
 
 # Publishes one release. Two ways in:
 #   * push a `vX.Y.Z` tag (the normal path: merge the version PR, then tag);
-#   * Actions → Release → Run workflow (dry run by default).
+#   * Actions → Release → Run workflow (dry run by default). With dry_run
+#     unchecked it publishes from `main` — the recovery path for a tag run
+#     that failed half-way, since re-running that run would reuse the broken
+#     commit.
 #
 # `scripts/release.mjs` is idempotent: a version already on npm / crates.io is
 # skipped, so re-running a failed release is safe.
@@ -31,6 +34,9 @@ jobs:
   release:
     name: Publish npm + crates
     runs-on: ubuntu-latest
+    env:
+      # A dispatch is a rehearsal unless asked otherwise; a tag push never is.
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,14 +69,37 @@ jobs:
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Version
+        id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Release
         run: node scripts/release.mjs
         env:
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # The changeset entry is the user-facing description; the generated
+      # "What's Changed" list below it adds the PR links.
+      - name: Release notes (this version's CHANGELOG.md section)
+        if: env.DRY_RUN != '1'
+        run: |
+          awk -v v="${{ steps.v.outputs.version }}" '
+            $0 == "## " v { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ -s release-notes.md ]; then
+            echo "::group::release notes"; cat release-notes.md; echo "::endgroup::"
+          else
+            echo "::warning::CHANGELOG.md has no '## ${{ steps.v.outputs.version }}' section; the release gets generated notes only"
+          fi
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.DRY_RUN != '1'
         uses: softprops/action-gh-release@v2
         with:
+          # Attaches to the pushed tag. A recovery dispatch reuses that tag;
+          # only a dispatch for an untagged version creates it, at this commit.
+          tag_name: v${{ steps.v.outputs.version }}
+          body_path: release-notes.md
           generate_release_notes: true

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareVersions } from './lib/semver.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dryRun = process.env.DRY_RUN === '1';
@@ -80,9 +81,11 @@ for (const name of crates) {
     const body = capture('curl', ['-sf', '-A', 'veilmark-release', `https://crates.io/api/v1/crates/${name}`]);
     const info = JSON.parse(body);
     existing = (info.versions ?? []).find((v) => v.num === version)?.num ?? null;
-    const max = info.crate?.max_version;
-    if (max && max !== version && !info.versions.some((v) => v.num === version)) {
-      console.error(`${name} is at ${max} on crates.io, refusing to publish ${version}`);
+    const max = info.crate?.max_stable_version || info.crate?.max_version;
+    // Only refuse when the registry is *ahead* of us — a plain bump
+    // (0.1.0 -> 0.1.1) is exactly what we are here to publish.
+    if (max && !existing && compareVersions(max, version) > 0) {
+      console.error(`${name} is at ${max} on crates.io, newer than ${version}; refusing to publish`);
       process.exit(1);
     }
   } catch {

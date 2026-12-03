@@ -76,7 +76,7 @@ rule**) for `main`:
 - require a pull request before merging;
 - require the `CI` checks to pass (`Rust (ubuntu-latest)`, `Rust
   (windows-latest)`, `MSRV (rust-version)`, `wasm bundle + size budget`,
-  `Web package`, `Examples build`, `CLI end-to-end`);
+  `Web package`, `Examples build`, `CLI end-to-end`, `Release scripts`);
 - require branches to be up to date.
 
 This keeps the version PR from merging on a broken tree.
@@ -112,7 +112,9 @@ git push origin v0.1.1
 `Release` runs: version check → full tests → wasm + web build → `npm publish`
 → `cargo publish` for `veilmark-core`, `veilmark-attacks`, `veilmark-recover`,
 `veilmark-wasm`, `veilmark-cli` (dependency order, 15 s spacing, retries on
-index propagation) → GitHub release with generated notes.
+index propagation) → GitHub release attached to the tag, with this version's
+`CHANGELOG.md` section as its body and the generated "What's Changed" list
+below it.
 
 ### Rehearsal and recovery
 
@@ -120,7 +122,12 @@ index propagation) → GitHub release with generated notes.
   It builds and tests, prints what it would publish, and uploads nothing.
 - `scripts/release.mjs` is idempotent: versions already on npm/crates.io are
   skipped, so re-running a failed release is safe. It also refuses to publish
-  if the registry already has a *newer* version.
+  a version *lower* than the registry's newest.
+- A failed tag run can be **re-run** as-is for a transient failure (index
+  propagation, network). Re-running reuses the original commit, so when the
+  fix is a code change: push it to `main`, then **Release → Run workflow**
+  with `dry_run` off. That run publishes what is still missing from `main`
+  and attaches the GitHub release to the existing `vX.Y.Z` tag.
 - If crates.io index propagation outpaces the 6 × 20 s retries, re-run the
   workflow after a minute; already-published crates are skipped.
 
