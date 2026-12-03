@@ -50,8 +50,8 @@ jobs:
       # npm 11.5+ is required for Trusted Publishing (OIDC); harmless with a token.
       - name: Upgrade npm
         run: npm install --global npm@11
-      # Two supported auth modes, chosen by whether the secret exists:
-      #   NPM_TOKEN set   -> classic token (works today)
+      # Two supported auth modes:
+      #   NPM_TOKEN set   -> classic token (fallback if OIDC ever breaks)
       #   NPM_TOKEN unset -> npm Trusted Publishing (OIDC, no token to rotate)
       - name: Configure npm auth
         run: |

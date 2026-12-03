@@ -59,12 +59,14 @@ to OIDC so there is no token to rotate:
    | Environment name | empty |
    | Allowed actions | **Allow npm publish** (dist-tag not needed) |
 
-3. revoke the granular token and delete the `NPM_TOKEN` secret.
+3. delete the `NPM_TOKEN` secret. npm shows **Pending validation** until one
+   release publishes through OIDC; the workflow logs
+   `npm auth: OIDC (trusted publishing)` on success. If OIDC ever fails,
+   re-create the secret and the same workflow falls back to it automatically.
 
 `release.yml` requests `id-token: write`, upgrades npm to 11, and writes the
-`.npmrc` auth line **only when `NPM_TOKEN` exists** — so the same workflow
-publishes with a token today and with OIDC after the secret is deleted, no
-code change.
+`.npmrc` auth line only when a token is actually used — so the same workflow
+publishes with a token today and with OIDC afterwards, no code change.
 
 ### 3. Branch protection (recommended)
 
