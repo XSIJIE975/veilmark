@@ -118,3 +118,34 @@ npm view veilmark version
 cargo search veilmark-core --limit 1
 gh release view v0.1.1
 ```
+
+Install what users will install, once:
+
+```console
+mkdir /tmp/verify && cd /tmp/verify && npm init -y
+npm i veilmark@X.Y.Z --registry=https://registry.npmjs.org
+node -e "const v=require('veilmark'); console.log(v.version())"
+```
+
+## First-release troubleshooting
+
+These two rejections are account settings, not code, and retrying does not
+help (the release script now stops immediately on both):
+
+| Error | Cause | Fix |
+|---|---|---|
+| `400 A verified email address is required to publish crates to crates.io` | the crates.io account has no verified email | crates.io → Settings → Profile → set the email → click the link in the inbox |
+| `403 this token does not have the required permissions to perform this action` | the API token is restricted to a **crate list** that does not include this crate | create a new token with **Crates left empty** (or all five names listed) and update `CARGO_REGISTRY_TOKEN`; editing the list in place is not offered |
+
+Other first-release notes:
+
+- `npm` warns about `repository.url` unless it is written
+  `git+https://github.com/OWNER/REPO.git`; a publish still succeeds but the
+  metadata is rewritten.
+- crates.io index propagation can take ~15 s; `no matching package named
+  veilmark-core` on the next crate is transient and is retried.
+- The npm package name was free on registry.npmjs.org when this was written,
+  but a mirror may show an unrelated older version; always check
+  `curl -s https://registry.npmjs.org/veilmark`.
+- After the first publish, tighten everything: crates.io token scopes → the
+  five names; npm → Trusted Publishing (no token to rotate).
