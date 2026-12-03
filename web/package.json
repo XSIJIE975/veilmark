@@ -1,0 +1,61 @@
+{
+  "name": "veilmark",
+  "version": "0.1.0",
+  "description": "Blind image watermarking for the browser and Node (WebAssembly). Embed up to 256 bytes into RGBA pixels; extract with the same keys.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/XSIJIE975/veilmark#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XSIJIE975/veilmark"
+  },
+  "keywords": [
+    "watermark",
+    "image",
+    "wasm",
+    "steganography",
+    "blind-watermark",
+    "qim",
+    "dwt",
+    "browser"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.mjs"
+    },
+    "./worker": {
+      "import": "./dist/worker.mjs"
+    },
+    "./iife": "./dist/veilmark.iife.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": [
+    "./dist/worker.mjs",
+    "./dist/veilmark.iife.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/smoke.mjs && node node_modules/typescript/bin/tsc -p tsconfig.types.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (native, parallel)
+        run: cargo test --workspace --release
+      - name: Test (native, single-threaded core)
+        run: cargo test -p veilmark-core --release --no-default-features
+      - name: Install matching wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Test (wasm32, Node runner)
+        run: cargo test -p veilmark-wasm --target wasm32-unknown-unknown
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+
+  msrv:
+    name: MSRV (rust-version)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.84.0
+      - uses: Swatinem/rust-cache@v2
+      # `rust-version` in Cargo.toml is a promise; this job keeps it true.
+      - run: cargo check --workspace --all-targets --locked
+
+  wasm:
+    name: wasm bundle + size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: jetli/wasm-pack-action@v2
+      - name: Build wasm
+        run: wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
+      - name: Size budget (gzip ≤ 64 KiB)
+        run: |
+          size=$(gzip -c web/pkg/veilmark_wasm_bg.wasm | wc -c)
+          echo "wasm gzip: $size bytes"
+          test "$size" -le 65536
+
+  web:
+    name: Web package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: jetli/wasm-pack-action@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
+      - name: Build package
+        working-directory: web
+        run: npm install && npm run build
+      - name: Smoke test (Node)
+        working-directory: web
+        run: npm test
+
+  examples:
+    name: Examples build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: jetli/wasm-pack-action@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the package the examples link to
+        run: |
+          wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
+          cd web && npm ci && npm run build
+      - name: Check the plain <script> example
+        run: node examples/check-vanilla.mjs
+      - name: Build the Vite examples (catches SFC/TS and .d.ts drift)
+        run: |
+          for d in examples/vite-vue examples/vite-react examples/worker-demo; do
+            echo "::group::$d"
+            (cd "$d" && npm ci && npm run build)
+            echo "::endgroup::"
+          done
+
+  cli:
+    name: CLI end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p veilmark-cli
+      - name: gen → embed → extract → attack → recover → robustness → sweep
+        run: |
+          set -euo pipefail
+          V=target/release/veilmark
+          mkdir -p /tmp/vm && cd /tmp/vm
+          $V gen -o original.png --size 640x480
+          $V inspect --input original.png
+          $V embed -i original.png -o marked.png --payload "user-10086|doc-908" --block-seed 1234 --payload-seed 5678
+          $V extract -i marked.png --block-seed 1234 --payload-seed 5678
+          if $V extract -i original.png --block-seed 1234 --payload-seed 5678; then echo "clean image must not decode"; exit 1; fi
+          $V attack -i marked.png -a jpeg:40 --block-seed 1234 --payload-seed 5678
+          $V attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png --block-seed 1234 --payload-seed 5678
+          $V attack -i marked.png -a croponly:0.1 --save leaked.png --block-seed 1234 --payload-seed 5678
+          $V recover --original original.png -i leaked.png -o recovered.png
+          $V extract -i recovered.png --block-seed 1234 --payload-seed 5678
+          $V robustness -i original.png --payload "user-10086|doc-908" --compare-plain --block-seed 1234 --payload-seed 5678
+          $V sweep -i original.png --payload "user-10086|doc-908" --jpeg-min 30 --jpeg-max 40 --block-seed 1234 --payload-seed 5678
+          $V bench -i original.png --iterations 2 --block-seed 1234 --payload-seed 5678

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VeilMark — script tag example</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; color-scheme: light dark; }
+    img, canvas { max-width: 100%; border: 1px solid #8885; }
+    .row { display: flex; gap: 1rem; flex-wrap: wrap; }
+    pre { background: #8882; padding: .5rem 1rem; white-space: pre-wrap; }
+    button, input { font: inherit; }
+  </style>
+  <!-- Works from file://: the wasm is inlined in this single file. -->
+  <script src="../../web/dist/veilmark.iife.js"></script>
+</head>
+<body>
+  <h1>VeilMark · <code>&lt;script&gt;</code> tag</h1>
+  <p>Pick a PNG/JPEG, embed a short payload, download the watermarked image, then extract from it.</p>
+
+  <p>
+    <input type="file" id="file" accept="image/*">
+    <input id="payload" value="user-10086" placeholder="payload (≤ 256 bytes)">
+    <select id="strength">
+      <option value="light">light (≈41.9 dB, 更隐蔽)</option>
+      <option value="standard" selected>standard (≈40.1 dB, JPEG ≥ 32)</option>
+      <option value="strong">strong</option>
+    </select>
+    <button id="embed">Embed → download</button>
+    <button id="extract" disabled>Extract from watermarked</button>
+  </p>
+
+  <div class="row">
+    <figure><figcaption>Original</figcaption><img id="original" alt="original"></figure>
+    <figure><figcaption>Watermarked (click to download)</figcaption><span id="result"></span></figure>
+  </div>
+  <pre id="out"></pre>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const out = (text, isError) => { $('out').textContent = text; $('out').style.color = isError ? '#c0392b' : ''; };
+    const engine = () => VeilMark.createVeilMark({
+      blockSeed: 1234, payloadSeed: 5678, strength: $('strength').value,
+    });
+    out(`veilmark ${VeilMark.version()} — wasm ready on load: ${VeilMark.isReady()}`);
+
+    let markedUrl = null;
+    $('file').onchange = () => {
+      const file = $('file').files[0];
+      $('original').src = URL.createObjectURL(file);
+      $('result').textContent = '';
+      $('extract').disabled = true;
+    };
+
+    $('embed').onclick = async () => {
+      const file = $('file').files[0];
+      if (!file) return out('choose an image first', true);
+      try {
+        const blob = await VeilMark.embedBlob(file, engine(), $('payload').value);
+        markedUrl = URL.createObjectURL(blob);
+        $('result').innerHTML = `<a href="${markedUrl}" download="watermarked.png"><img src="${markedUrl}" alt="watermarked"></a>`;
+        $('extract').disabled = false;
+        out(`embedded "${$('payload').value}" (${blob.size / 1024 | 0} KB PNG)`);
+      } catch (err) {
+        out(`${VeilMark.getErrorCode(err) ?? 'Error'}: ${err.message}`, true);
+      }
+    };
+
+    $('extract').onclick = async () => {
+      try {
+        const blob = await fetch(markedUrl).then((r) => r.blob());
+        const r = await VeilMark.extractBlob(blob, engine());
+        out(`text: ${JSON.stringify(r.text)}\nclassBytes: ${r.classBytes}  ber: ${r.ber.toFixed(4)}  confidence: ${r.confidence.toFixed(3)}`);
+      } catch (err) {
+        out(`${VeilMark.getErrorCode(err) ?? 'Error'}: ${err.message}`, true);
+      }
+    };
+  </script>
+</body>
+</html>

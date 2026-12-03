@@ -1,0 +1,12 @@
+[package]
+name = "veilmark-attacks"
+description = "Attack generators (JPEG, resize, crop, brightness, salt, occlusion, rotation) for robustness testing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+veilmark-core = { workspace = true }
+image = { workspace = true }

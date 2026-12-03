@@ -1,0 +1,11 @@
+/target
+**/target
+/node_modules
+/web/pkg
+/web/node_modules
+/web/dist
+/examples/**/node_modules
+/examples/**/dist
+*.log
+.DS_Store
+Thumbs.db

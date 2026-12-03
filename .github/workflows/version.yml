@@ -1,0 +1,44 @@
+name: Version packages
+
+# Turns merged changesets into a "Version Packages" pull request. The PR bumps
+# package.json, regenerates CHANGELOG.md, and scripts/sync-versions.mjs copies
+# the version into Cargo.toml + web/package.json and refreshes Cargo.lock, so
+# the Rust and npm versions cannot drift.
+#
+# Merging the PR and pushing the `vX.Y.Z` tag triggers `release.yml`.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: version-packages
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Open / update the version PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # sync-versions.mjs calls `cargo metadata`, so Rust is required here.
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: changesets/action@v1
+        with:
+          version: npm run version
+          commit: "chore: version packages"
+          title: "chore: version packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

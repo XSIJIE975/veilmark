@@ -1,0 +1,15 @@
+VeilMark
+Copyright (c) 2026 The VeilMark contributors
+Licensed under the MIT License (see LICENSE).
+
+This project is a from-scratch Rust re-implementation of the blind image
+watermarking algorithm published in the Python project blind_watermark:
+
+    blind_watermark — https://github.com/guofei9987/blind_watermark
+    Copyright (c) 2019 郭飞 (guofei9987), MIT License
+
+The algorithm (YUV -> Haar DWT -> 4x4 DCT -> block shuffle -> SVD -> QIM on the
+two largest singular values) originates there. VeilMark extends it with a
+per-block secret dither, a CRC-protected convolutionally coded payload and a
+template-matching recovery step, and shares no source code with the Python
+project.

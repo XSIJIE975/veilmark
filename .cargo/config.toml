@@ -1,0 +1,13 @@
+# `cargo test --target wasm32-unknown-unknown` runs through the wasm-bindgen
+# test runner, whose version must match the `wasm-bindgen` crate (0.2.130).
+#
+# The bare name keeps the file portable: CI and any machine with
+# `cargo install wasm-bindgen-cli --version 0.2.130` has the runner on PATH.
+#
+# If your PATH resolves an older runner ("no tests to run!"), point Cargo at
+# the matching binary for one command instead of editing this file:
+#
+#   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=/path/to/wasm-bindgen-test-runner \
+#     cargo test -p veilmark-wasm --target wasm32-unknown-unknown
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

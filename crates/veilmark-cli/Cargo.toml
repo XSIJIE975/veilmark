@@ -1,0 +1,23 @@
+[package]
+name = "veilmark-cli"
+description = "Command-line forensics tool: embed, extract, inspect, bench, attack, recover, robustness matrix"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "veilmark"
+path = "src/main.rs"
+
+[features]
+default = ["parallel"]
+parallel = ["veilmark-core/parallel"]
+
+[dependencies]
+veilmark-core = { workspace = true }
+veilmark-recover = { workspace = true }
+veilmark-attacks = { workspace = true }
+image = { workspace = true }
+clap = { workspace = true }

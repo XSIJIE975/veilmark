@@ -1,0 +1,11 @@
+[package]
+name = "veilmark-recover"
+description = "Estimate and undo crop/scale attacks by multi-scale template matching against the original image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+veilmark-core = { workspace = true }

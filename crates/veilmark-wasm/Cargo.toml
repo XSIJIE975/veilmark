@@ -1,0 +1,22 @@
+[package]
+name = "veilmark-wasm"
+description = "WebAssembly bindings for veilmark-core (wasm-bindgen)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Tests live in `tests/` so that `cargo test --target wasm32-unknown-unknown`
+# discovers them (lib-unit tests of a cdylib are not scanned by the runner).
+
+[dependencies]
+veilmark-core = { workspace = true }
+wasm-bindgen = { workspace = true }
+console_error_panic_hook = { workspace = true }
+
+[dev-dependencies]
+wasm-bindgen-test = { workspace = true }

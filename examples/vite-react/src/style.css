@@ -1,0 +1,8 @@
+body { font-family: system-ui, sans-serif; margin: 2rem; color-scheme: light dark; }
+label { display: block; margin: .5rem 0; }
+button { margin: .25rem .5rem .25rem 0; }
+img { max-width: 45vw; border: 1px solid #8885; }
+.row { display: flex; gap: 1rem; flex-wrap: wrap; }
+pre { background: #8882; padding: .5rem 1rem; white-space: pre-wrap; }
+.error { color: #c0392b; }
+.status { opacity: .7; }

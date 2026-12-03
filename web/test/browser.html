@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VeilMark — browser check (ESM build over http)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 70rem; }
+    pre { background: #8882; padding: .5rem 1rem; white-space: pre-wrap; }
+    .ok { color: #1e8e3e; } .err { color: #c0392b; }
+  </style>
+</head>
+<body>
+  <h1>VeilMark browser check</h1>
+  <p>
+    Serves as a manual end-to-end test of <code>dist/index.mjs</code> in a real browser:
+    canvas / blob / URL helpers, <code>OffscreenCanvas</code>, <code>ImageBitmap</code>,
+    and both worker forms (module URL and inline Blob). Serve <code>web/</code> over http
+    (e.g. <code>npx serve web</code>) and open <code>/test/browser.html</code>. Results are
+    also exposed as <code>window.__check</code> (a promise) for automation.
+  </p>
+  <pre id="out">running…</pre>
+
+  <script type="module">
+    import {
+      init, isReady, createVeilMark, getErrorCode, capacity,
+      embedRgba, extractRgba, embedCanvas, extractCanvas, embedImage, extractImage,
+      embedBlob, extractBlob, embedUrl, extractUrl, rgbaToImageData, imageDataToRgba,
+      createWorker, embedInWorker, extractInWorker, toPayloadBytes,
+    } from '../dist/index.mjs';
+
+    const results = [];
+    const check = (label, ok, detail = '') => { results.push({ label, ok: !!ok, detail: String(detail) }); };
+    const eq = (label, a, b) => check(label, Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b), ok(a, b) ? JSON.stringify(a) : `got ${JSON.stringify(a)} expected ${JSON.stringify(b)}`);
+    const ok = (a, b) => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
+    const fails = async (label, fn, pattern) => {
+      try { await fn(); check(label, false, 'did not throw'); }
+      catch (err) { check(label, pattern.test(err.message), `${getErrorCode(err) ?? err.name}: ${err.message.slice(0, 90)}`); }
+    };
+
+    const SEEDS = [1234, 5678];
+    const TEXT = 'user-10086';
+    const W = 320, H = 240;
+    const engine = (strength) => createVeilMark({ blockSeed: SEEDS[0], payloadSeed: SEEDS[1], strength });
+
+    function pattern(width, height) {
+      const c = document.createElement('canvas'); c.width = width; c.height = height;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, width, height); g.addColorStop(0, '#1d3557'); g.addColorStop(1, '#a8dadc');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(width * 0.75, height * 0.3, height * 0.17, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd166'; ctx.font = `bold ${Math.round(height / 7)}px sans-serif`; ctx.fillText('VeilMark', width * 0.07, height * 0.25);
+      return c;
+    }
+    const canvasToBlob = (canvas, type = 'image/png', quality) => new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob null'))), type, quality));
+
+    async function run() {
+      const t0 = performance.now();
+      await init();
+      check('init() fetched and instantiated the wasm', isReady(), `${(performance.now() - t0).toFixed(1)} ms`);
+      await init(); // idempotent
+      eq('capacity(320,240)', capacity(W, H), 1200);
+
+      // --- raw pixels
+      const src = pattern(W, H);
+      const imageData = src.getContext('2d').getImageData(0, 0, W, H);
+      const rgba = imageDataToRgba(imageData);
+      check('imageDataToRgba is a zero-copy view', rgba.buffer === imageData.data.buffer && rgba.length === W * H * 4);
+      const marked = embedRgba(engine(), rgba, W, H, TEXT);
+      eq('embedRgba / extractRgba round trip', extractRgba(engine(), marked, W, H).text, TEXT);
+      await fails('clean image -> E_NOT_DETECTED', () => extractRgba(engine(), rgba, W, H), /^E_NOT_DETECTED/);
+      const wrapped = rgbaToImageData(marked, W, H);
+      check('rgbaToImageData wraps without copying', wrapped.data.buffer === marked.buffer && wrapped.width === W && wrapped.height === H);
+
+      // --- HTMLCanvasElement
+      const canvas = pattern(W, H);
+      const t1 = performance.now();
+      const written = embedCanvas(canvas, engine(), TEXT);
+      const t2 = performance.now();
+      const fromCanvas = extractCanvas(canvas, engine());
+      check('embedCanvas / extractCanvas round trip', fromCanvas.text === TEXT && written.width === W, `${(t2 - t1).toFixed(1)} ms embed`);
+      check('canvas pixels changed', canvas.getContext('2d').getImageData(0, 0, W, H).data.some((v, i) => v !== imageData.data[i]));
+
+      // --- OffscreenCanvas
+      const off = new OffscreenCanvas(W, H);
+      const offCtx = off.getContext('2d'); offCtx.drawImage(src, 0, 0);
+      embedCanvas(off, engine(), 'offscreen-payload');
+      eq('OffscreenCanvas embed/extract', extractCanvas(off, engine()).text, 'offscreen-payload');
+
+      // --- Blobs and URLs (PNG + JPEG)
+      const png = await canvasToBlob(src);
+      const t3 = performance.now();
+      const markedPng = await embedBlob(png, engine(), TEXT);
+      const t4 = performance.now();
+      const fromBlob = await extractBlob(markedPng, engine());
+      eq('embedBlob / extractBlob (PNG)', fromBlob.text, TEXT);
+      check('embedBlob default type is image/png', markedPng.type === 'image/png', `${(markedPng.size / 1024).toFixed(0)} KB, ${(t4 - t3).toFixed(0)} ms`);
+      const markedJpeg = await embedBlob(png, engine(), TEXT, { type: 'image/jpeg', quality: 0.85 });
+      eq('embedBlob (JPEG q=0.85) / extractBlob', (await extractBlob(markedJpeg, engine())).text, TEXT);
+      const viaUrl = await embedUrl(URL.createObjectURL(png), engine(), 'via-url');
+      eq('embedUrl / extractUrl', (await extractUrl(URL.createObjectURL(viaUrl), engine())).text, 'via-url');
+      await fails('embedUrl 404 -> clear error', () => embedUrl(new URL('../does-not-exist.png', import.meta.url).href, engine(), 'x'), /HTTP 404/);
+
+      // --- HTMLImageElement and ImageBitmap
+      const img = new Image();
+      img.src = URL.createObjectURL(markedPng);
+      await img.decode();
+      eq('extractImage(HTMLImageElement)', extractImage(img, engine()).text, TEXT);
+      const img2 = new Image();
+      img2.src = URL.createObjectURL(png); await img2.decode();
+      const outData = await embedImage(img2, engine(), 'from-img-element');
+      eq('embedImage(HTMLImageElement) → ImageData', extractRgba(engine(), imageDataToRgba(outData), outData.width, outData.height).text, 'from-img-element');
+      const bitmap = await createImageBitmap(src);
+      const bmData = await embedImage(bitmap, engine(), 'from-bitmap');
+      eq('embedImage(ImageBitmap)', extractRgba(engine(), imageDataToRgba(bmData), bmData.width, bmData.height).text, 'from-bitmap');
+      eq('extractImage(ImageBitmap)', (await (async () => { const b = await createImageBitmap(markedPng); const r = extractImage(b, engine()); b.close(); return r; })()).text, TEXT);
+      const empty = new Image();
+      await fails('embedImage on an unloaded image -> clear error', () => embedImage(empty, engine(), 'x'), /no pixels/);
+
+      // --- Workers: module URL form
+      const worker = createWorker();
+      const big = pattern(1920, 1080);
+      const bigData = big.getContext('2d').getImageData(0, 0, 1920, 1080);
+      const t5 = performance.now();
+      const workerOut = await embedInWorker(worker, imageDataToRgba(bigData), 1920, 1080, 'worker-1080p', SEEDS);
+      const workerOutCopy = workerOut.slice(); // workerOut is detached by the next call
+      const t6 = performance.now();
+      const workerRes = await extractInWorker(worker, workerOut, 1920, 1080, SEEDS);
+      check('createWorker() + embedInWorker/extractInWorker (URL form)', workerRes.text === 'worker-1080p', `${(t6 - t5).toFixed(0)} ms for 1080p embed+extract`);
+      check('input ImageData buffer was detached by transfer', bigData.data.byteLength === 0);
+      check('worker result has stats', typeof workerRes.ber === 'number' && typeof workerRes.confidence === 'number' && workerRes.classBytes === 16);
+      await fails('worker: wrong keys -> E_NOT_DETECTED', () => extractInWorker(worker, workerOutCopy, 1920, 1080, [1, 2]), /^E_NOT_DETECTED/);
+      await fails('worker: bad buffer -> E_BUFFER_LENGTH', () => embedInWorker(worker, new Uint8Array(10), 4, 4, 'x', SEEDS), /^E_BUFFER_LENGTH/);
+      worker.terminate();
+
+      // --- Workers: inline Blob form
+      const inlineWorker = createWorker({ inline: true });
+      const inlineOut = await embedInWorker(inlineWorker, new Uint8Array(marked), W, H, TEXT, SEEDS);
+      eq('createWorker({ inline: true }) + embedInWorker (Blob form)', (await extractInWorker(inlineWorker, inlineOut, W, H, SEEDS)).text, TEXT);
+      inlineWorker.terminate();
+      return results;
+    }
+
+    window.__check = run().then(
+      (res) => ({ passed: res.filter((r) => r.ok).length, failed: res.filter((r) => !r.ok).length, results: res }),
+      (err) => ({ passed: 0, failed: 1, results: [{ label: 'exception', ok: false, detail: String(err && err.stack || err) }] }),
+    );
+    window.__check.then((summary) => {
+      document.getElementById('out').textContent =
+        summary.results.map((r) => `${r.ok ? 'ok  ' : 'FAIL'} ${r.label}${r.detail ? `  (${r.detail})` : ''}`).join('\n') +
+        `\n\n${summary.passed} passed, ${summary.failed} failed`;
+      document.getElementById('out').className = summary.failed ? 'err' : 'ok';
+    });
+  </script>
+</body>
+</html>

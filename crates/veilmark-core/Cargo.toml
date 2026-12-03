@@ -1,0 +1,21 @@
+[package]
+name = "veilmark-core"
+description = "Blind image watermarking (DWT-DCT-SVD, dithered QIM, convolutionally coded payload) — pure Rust, zero dependencies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+# Spread block processing over native threads (`std::thread::scope`).
+# Never enabled for wasm32 builds.
+parallel = []
+
+[dependencies]
+# Intentionally empty: the whole format must be auditable without reading
+# third-party code, and the wasm payload must stay small.

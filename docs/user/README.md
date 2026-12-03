@@ -1,0 +1,102 @@
+# VeilMark user guide
+
+VeilMark hides a short identifier inside an image so that it can be read back
+later, after the image has been saved, re-compressed, cropped or scaled. It
+runs in the browser (WebAssembly, no server) and ships a CLI for forensics.
+
+**What it is for:** marking exports, downloads and previews with an opaque id
+(`user-10086|doc-908`) so a leaked copy can be traced.
+**What it is not:** access control, DRM, or a way to prove ownership in court.
+The keys live in your client bundle.
+
+## 5-minute quickstart
+
+### Browser (bundler)
+
+```console
+npm install veilmark
+```
+
+```ts
+import { init, createVeilMark, embedBlob, extractBlob } from 'veilmark';
+
+await init();                                                   // once
+const wm = createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
+
+const marked = await embedBlob(file, wm, 'user-10086|doc-908');  // PNG Blob
+const result = await extractBlob(marked, wm);
+console.log(result.text, result.confidence);                     // 0.82
+```
+
+### Browser (no build step)
+
+```html
+<script src="veilmark.iife.js"></script>
+<script>
+  (async () => {
+    await VeilMark.init();                       // wasm is inlined
+    const wm = VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
+    const out = await VeilMark.embedBlob(file, wm, 'user-10086');
+  })();
+</script>
+```
+
+The IIFE build works from `file://` because it fetches nothing.
+
+### Command line
+
+```console
+cargo install --path crates/veilmark-cli     # or download a release binary
+
+veilmark embed   -i original.png -o marked.png \
+  --payload "user-10086|doc-908" --block-seed 1234 --payload-seed 5678
+veilmark extract -i leaked.png --block-seed 1234 --payload-seed 5678
+```
+
+## The three rules
+
+1. **Keep `blockSeed` and `payloadSeed`.** Extraction without the exact pair
+   reports "not detected". Rotate them per tenant or release window and keep
+   the mapping on your server.
+2. **Keep the payload short.** 8–32 bytes is comfortable; 256 bytes is the
+   hard maximum and survives much less. Prefer an id, not a sentence.
+3. **Export PNG when you can.** A JPEG at quality 20 destroys the watermark;
+   at quality ≥ 32 it usually survives.
+
+## Where to go next
+
+| Document | Read it when |
+|---|---|
+| [embedding.md](embedding.md) | you are integrating the browser package (React, Vue, plain HTML, Worker) |
+| [verification.md](verification.md) | someone sent you an image and you need to read it back |
+| [limits.md](limits.md) | you need to know what survives what, and what to promise |
+| [FAQ](#faq) | capacity, CORS, alpha, false positives |
+
+## FAQ
+
+**How many bytes fit?** `maxPayloadLen(width, height)` returns the answer for
+a given image; `minImageSize(bytes)` the smallest image for a payload. On
+640×480 an 8-byte payload repeats 19× per channel; 256 bytes barely fits and
+is fragile. `veilmark inspect --size WxH` prints the whole table.
+
+**Is the watermark visible?** Mean pixel change is ≈1.5/255 (PSNR ≈40 dB).
+On large flat white areas a faint 8-pixel grid can be visible; add texture or
+use the `light` strength.
+
+**Can someone remove it?** A determined attacker can crop and re-scale the
+image beyond recovery, or paint over the marked area. This is leak *tracing*:
+it raises the cost of casual redistribution, it does not make an image
+un-stealable.
+
+**Are the seeds secret?** No. They live in your JavaScript bundle. They
+separate tenants and stop casual tampering; treat the payload as public.
+
+**What if the image is clean?** You get `E_NOT_DETECTED` (or exit code 3 from
+the CLI). A clean image never decodes by accident: the payload carries a
+checksum and the decoder verifies it.
+
+**Does it support image (logo) watermarks?** Yes, as a 1-bit bitmap up to
+2048 pixels (`packBitmap`). The original Python project allows larger logos;
+the trade-off is explained in [limits.md](limits.md).
+
+**Does it work offline?** Yes. No requests after the wasm has loaded.

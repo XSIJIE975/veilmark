@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VeilMark · worker demo</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <h1>VeilMark · Web Worker demo</h1>
+    <p>
+      Embeds a payload into a generated 1920×1080 frame and extracts it back, comparing the
+      main thread with <code>createWorker()</code> + <code>embedInWorker()</code>. The pixel
+      buffer is <em>transferred</em> to the worker (zero copy), so the UI stays responsive.
+    </p>
+    <p>
+      <input id="payload" value="worker-1080p-demo" />
+      <label><input id="inline" type="checkbox" /> inline (Blob) worker form</label>
+      <button id="run">Run</button>
+    </p>
+    <pre id="out"></pre>
+    <canvas id="canvas" width="1920" height="1080"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
