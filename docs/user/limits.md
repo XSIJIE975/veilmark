@@ -19,7 +19,7 @@ payload unless stated otherwise. **Your images differ** — run
 Notes:
 
 - **light** is for maximum invisibility, not for compression. With 18 bytes it
-  has no clean quality floor (q38 works, q40–41 can fail, q42 works again).
+  has no clean quality floor (q38 works, q39–40 fail, q41 works again).
   Use it with payloads ≤ 8 bytes, or use standard.
 - **JPEG ≤ 20**, heavy blur, posterisation and down-scaling below ¼
   resolution are outside the envelope.
@@ -39,8 +39,34 @@ Notes:
 
 Why: the watermark is written on a 4×4 pixel grid per 8×8 block. Any resampling
 that is not undone moves that grid. `recover` undoes *crop + uniform scale* by
-matching the leaked image inside the original; it needs the original file and
-the retained area to still carry enough repeats.
+matching the cropped or scaled image inside the original; it needs the
+original file and the retained area to still carry enough repeats.
+
+## Screenshots (the screen watermark)
+
+A page can repeat one hard-to-see tile so that every **screenshot** of it
+carries a 4-byte id. `veilmark screen-extract` reads it without knowing the
+crop or the scale. Measured in Chrome on a single page (2026-12-04); other
+resizing or compression settings may give other numbers:
+
+| Screenshot | Read? |
+|---|---|
+| Whole page, PNG or JPEG down to q50 | yes, on 1×, 1.5× and 2× displays |
+| Whole page downscaled to 1080–1280 wide, JPEG down to q70 | yes |
+| Whole page downscaled to 1280 wide, q60 | 1× and 2× yes; 1.5× **no** |
+| Whole page downscaled to 1080 wide, q60 | **no** |
+| Region of 600×600 CSS px or more, JPEG q75 | yes on 1×, 1.5× and 2× displays |
+| Region of 900×750 CSS px, JPEG q70 / q65 | 1.5× and 2×: yes; 1×: 15 of 16 / 9 of 16 crop offsets (it depends where the crop falls on the JPEG 8-px grid) |
+| Region of about one tile (300×240 CSS px), JPEG q75 | 3 in 4 on 1×; nearly always on 1.5× and 2× |
+| Anything drawn on top of the page | marked like the page — the overlay is above it, and its own pixels carry the id |
+| A plain region of 420×128 CSS px, cropped out alone, PNG / q75 | yes on 1×, 1.5× and 2×; at q70 and below only on 2× |
+| Page without flat, light background | **no** — nothing carries the signal |
+| Photography of the screen (perspective, moiré) | untested; not handled |
+| A page with the overlay removed | **no** |
+
+What it costs: nothing on the main thread (one composited element) and one
+small image per id. Reading takes 0.2–1 s when the screenshot's scale is a
+device pixel ratio, ≈ 9 s when it was resized to any other size.
 
 ## Capacity
 
@@ -86,20 +112,20 @@ logo. If you need bigger logos, use a bigger image — 128×128 needs at least
 The seeds are in your client bundle, and anyone can call the extractor. What
 that means:
 
-| Threat | Effect |
+| What happens | Effect |
 |---|---|
-| Someone re-saves as JPEG q75 | watermark survives |
-| Someone crops and re-posts the centre | survives if the original is available to you, otherwise often lost |
-| Someone paints over the marked region | that region's signal is gone |
-| Someone runs your bundle and reads the seeds | they can read or re-embed; the payload is not confidential |
-| Someone claims an image is theirs | a watermark is evidence of *a* marking event, not proof of ownership |
+| The image is re-saved as JPEG q75 | watermark survives |
+| It is cropped to the centre | survives if the original is available to you, otherwise often lost |
+| The marked region is painted over | that region's signal is gone |
+| The seeds are read out of your bundle | anyone can read or re-embed; the payload is not confidential |
+| Ownership of an image is in dispute | a watermark is evidence of *a* marking event, not proof of ownership |
 
 Practical guidance:
 
-- Put an **opaque id** in the payload (a row id, a licence key), never a name
-  or an email. Keep the id → person mapping on your server.
-- Rotate seeds per tenant or per release window, and log which seed was used
-  for which export. An old image then still decodes with the old seed.
+- Put an **opaque id** in the payload, never a name or an email. Keep the
+  record of what each id stands for on your server.
+- When you change the seeds, log which pair was used for which image. An old
+  image then still decodes with the old pair.
 - Treat detection as one signal among several; record `confidence`, the seed
   pair, and the file hash.
 
@@ -109,6 +135,6 @@ Practical guidance:
 |---|---|---|
 | Browser (wasm, one thread) | ~10 ms embed | ~150 ms embed, ~75 ms extract |
 | Native CLI (16 threads) | 20–30 ms | 50–60 ms |
-| wasm payload size | — | ~57 KB gzipped |
+| wasm payload size | — | ~58 KB gzipped |
 
 1080p and above: embed in a Worker so the UI thread stays responsive.

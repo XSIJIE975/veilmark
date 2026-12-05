@@ -116,7 +116,7 @@ Fewer repeats ⇒ less robust; it would let different regions carry different
 identifiers. `docs/integration.md` describes the current whole-image policy.
 
 **Coverage policy** — The frontend rule deciding *which* images to watermark
-and with which payload (typically a per-user, per-session identifier).
+and with which payload.
 
 ## Security
 

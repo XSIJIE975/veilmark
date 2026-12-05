@@ -1,7 +1,8 @@
 # Usage guide
 
-Two sides: **embedding** (browser, via wasm) and **reading** (CLI, for
-forensics). Both can also be driven from the Rust API.
+Three things: **embedding** an image watermark (browser, via wasm), marking
+a whole **page** (the screen watermark), and **reading** either back (CLI,
+for forensics). All can also be driven from the Rust API.
 
 ## Parameters
 
@@ -19,8 +20,9 @@ watermark back.
 | `type`, `quality` (`embedBlob`) | `'image/png' \| 'image/jpeg'`, 0…1 | `image/png` | Output encoding. **Prefer PNG**: JPEG ≤ 30 can destroy the watermark before it leaves your app. |
 
 What the seeds are *not*: they are not passwords. They live in the client
-bundle and anyone can read them (`docs/security-model.md`). They prevent
-casual tampering and separate tenants, not a determined attacker.
+bundle and anyone can read them (`docs/security-model.md`). They keep
+watermarks made with different seed pairs apart; they do not stop a
+modified client.
 
 ### Capacity and payload size
 
@@ -45,14 +47,14 @@ robust.** `veilmark inspect --size WxH` prints this table for any size;
 
 ## Text watermarks
 
-Supported (the common case). There is no out-of-band `wm_shape`/`wm_size`
+Supported. There is no out-of-band `wm_shape`/`wm_size`
 parameter as in the original: the envelope stores the length and a CRC, so
 extraction needs only the seeds and the strength.
 
 ```ts
-const marked = await embedBlob(file, wm, 'user-10086|session-7f3a');
+const marked = await embedBlob(file, wm, 'id-0000001|id-000000000');
 const result = await extractBlob(marked, wm);
-result.text;        // 'user-10086|session-7f3a' (string | undefined)
+result.text;        // 'id-0000001|id-000000000' (string | undefined)
 result.payload;     // the same bytes
 result.confidence;  // 0…1, put it in the forensic record
 ```
@@ -87,6 +89,53 @@ S256 and has almost no repetition left, so it survives far less abuse.
 
 `bitmapToImageData(bits, w, h)` renders a bitmap for preview (`1` = black).
 
+## Screen watermark (the whole page)
+
+The image watermark marks a file. To mark every **screenshot** of a page,
+repeat one 256×256 tile over the viewport. The tile is one to two luma
+levels deep — hard to see on flat, light backgrounds — and the id can still
+be read after the screenshot is cropped, downscaled and JPEG-compressed
+(`docs/robustness.md` → *Screen watermark*).
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const id = packScreenId('123456');                     // four bytes: 00 12 34 56
+const blob = await screenTileBlob(id, { blockSeed: 1234, payloadSeed: 5678 });
+const url = URL.createObjectURL(blob);
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', zIndex: String(Number.MAX_SAFE_INTEGER),
+  pointerEvents: 'none', mixBlendMode: 'multiply',
+  backgroundImage: `url("${url}")`, backgroundRepeat: 'repeat',
+  backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+// to change the id: overlay.remove(); URL.revokeObjectURL(url);
+```
+
+Every rule of that style matters:
+
+| Rule | Why |
+|---|---|
+| `mix-blend-mode: multiply` | composes the tile **into** the captured pixels (`page × tile / 255`); a translucent overlay would only cover the page |
+| `background-size: 256px` | anchors the tile to CSS pixels, so it is `256 × DPR` device pixels on every display |
+| `image-rendering: pixelated` | browser zoom and high-density displays scale the tile without intermediate grey levels |
+| `pointer-events: none`, `z-index: max` | clicks and scrolling pass through; the tile sits on top of everything on the page |
+| PNG, never JPEG | the tile's steps are one level; a lossy format blurs them |
+
+The payload is **an id of at most four bytes**, not text. `packScreenId`
+takes up to eight decimal digits and packs two per byte (`'123456'` →
+`00 12 34 56`); any other `Uint8Array` of 1–4 bytes works as well, and a
+string is taken as UTF-8. A shorter payload is padded with zero bytes, and
+the reader always returns four bytes. Text needs the image watermark.
+
+Render the tile once per payload and cache it — it is a pure function of the
+payload and the seeds — and render it off the main thread like any other
+embedding. Reading a screenshot is CLI tooling: [`screen-extract`](#screen-extract).
+
 ## Rust API
 
 ```rust
@@ -96,11 +145,11 @@ let wm = Watermarker::new(Keys::new(1234, 5678), Strength::STANDARD)?;
 
 // RGBA in place (alpha is preserved) — or embed_rgba() to get a new buffer
 let mut rgba: Vec<u8> = load_somehow();
-wm.embed_rgba_in_place(&mut rgba, w, h, b"user-10086")?;
+wm.embed_rgba_in_place(&mut rgba, w, h, b"id-0000001")?;
 
 // Read
 let report = wm.extract_rgba(&rgba, w, h)?;
-assert_eq!(report.payload, b"user-10086");
+assert_eq!(report.payload, b"id-0000001");
 println!("{} {} {} {}", report.class, report.ber_estimate, report.confidence, report.payload_hex());
 
 // Capacity helpers
@@ -125,6 +174,33 @@ pristine), `crc_ok: bool`, `text()`, `payload_hex()`. `crc_ok` is `true` for
 every verified read; a best-effort read of a clean or destroyed image returns
 `false`, so never record its payload as a detection.
 
+The screen watermark has its own two entry points:
+
+```rust
+use veilmark_core::{screen_tile_rgba, Keys, ScreenReader};
+
+let keys = Keys::new(1234, 5678);
+let tile = screen_tile_rgba(&[0x00, 0x12, 0x34, 0x56], keys)?;   // 256×256 RGBA8
+
+let reader = ScreenReader::new(keys);
+let report = reader.extract_rgba(&screenshot_rgba, w, h)?;        // crop and scale unknown
+assert_eq!(report.payload_hex(), "00123456");
+```
+
+| Method | Purpose |
+|---|---|
+| `screen_tile_rgba(payload, keys)` | the tile a page repeats over its viewport; errors: `PayloadInvalid` for an empty payload or more than 4 bytes |
+| `ScreenReader::extract_rgba` / `extract_rgb` | reads a screenshot whose crop and scale are unknown; `NotDetected` when no envelope validates |
+| `ScreenReader::extract_rgba_at` / `extract_rgb_at` | the same with a known tile period (`256 × scale`): no search, so faster and a little more reliable |
+| `ScreenReader::probe_rgba` / `probe_rgb` (+ `_at`) | a read that does not fail on a miss: returns the search diagnostics as a `ScreenProbe` |
+
+`ScreenReport`: `payload` (four bytes), `tile_px` (the tile period found, in
+image pixels), `origin` (where the screenshot's top-left pixel sits inside
+the tile), `pilot_z` (peak pilot z-score: well above 8 when clean, about 4
+when damaged), `flat_coverage` (the fraction of the screenshot that was flat
+and light enough to read), `ber_estimate`, `confidence`, `text()`,
+`payload_hex()`. `ScreenProbe` adds `tried`: every period that was folded.
+
 ## CLI reference
 
 ```
@@ -134,7 +210,7 @@ veilmark <command> [options]
 ### embed
 
 ```console
-veilmark embed -i original.png -o marked.png --payload "user-10086|doc-908" \
+veilmark embed -i original.png -o marked.png --payload "id-0000001|id-0001" \
   --block-seed 1234 --payload-seed 5678 [--strength standard|light|strong|"40,25"] \
   [--jpeg-quality 95]
 ```
@@ -145,7 +221,7 @@ Output format follows the extension; transparency requires `.png`.
 ### extract
 
 ```console
-veilmark extract -i leaked.png --block-seed 1234 --payload-seed 5678 [--hex] [--allow-miss] [--best-effort]
+veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678 [--hex] [--allow-miss] [--best-effort]
 ```
 
 Prints the payload on stdout and `class=… bytes=… ber=… confidence=… crc=…` on
@@ -157,6 +233,48 @@ clean miss).
 `crc=false` and an explicit warning. This is for damaged images and for
 "show me something" triage; a clean image also yields bytes, so the exit
 status stays `3` and the payload must not be recorded as a detection.
+
+### screen-tile
+
+```console
+veilmark screen-tile -o tile.png --payload hex:00123456 --block-seed 1234 --payload-seed 5678
+```
+
+Writes the 256×256 PNG that a page repeats over its viewport (see *Screen
+watermark* above). The output must be a `.png`. `--payload` is 1..=4 bytes:
+`hex:` for a packed id, or text.
+
+### screen-extract
+
+```console
+veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678 \
+  [--tile-px 384] [--allow-miss] [--json]
+```
+
+Reads the id back from a page screenshot that may be cropped, downscaled
+and JPEG-compressed, and prints the four payload bytes as hex:
+
+```console
+$ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
+00123456
+pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
+```
+
+The second line (stderr) is the forensic record: `tile_px` is the tile
+period the screenshot was read at, `flat` the fraction of it that was flat
+and light enough to read, `folds` how many periods were tried.
+
+- `--tile-px` is the tile period in image pixels when it is known — `256 ×
+  scale`, so `384` for a page captured at 1.5× and not resized afterwards.
+  It skips the search, which costs about 9 s when the screenshot was resized.
+- Exit codes are those of `extract` (`0`, `3`, `2`), except that `--json`
+  always exits `0`.
+- `--json` prints one object: `detected`, and on a hit `payload`, `origin`,
+  `ber_estimate`; always `confidence`, `pilot_z`, `tile_px`, `flat_coverage`
+  and `folds`, which say what was searched when nothing decoded.
+
+Limits: the screenshot may be at most 4096×4096 and its tile period must lie
+between 96 and 768 px — a tile shown at 0.375× to 3× its CSS size.
 
 ### attack
 
@@ -177,7 +295,7 @@ low NCC (< 0.50) prints a warning.
 ### recover
 
 ```console
-veilmark recover --original original.png -i leaked.png -o restored.png [--scale 0.5,2]
+veilmark recover --original original.png -i copy.png -o restored.png [--scale 0.5,2]
 ```
 
 Prints `x y w h scale score` (NCC) and writes a full-size canvas with the
@@ -188,7 +306,7 @@ original lacks).
 ### robustness
 
 ```console
-veilmark robustness -i original.png --payload "user-10086|doc-908" \
+veilmark robustness -i original.png --payload "id-0000001|id-0001" \
   [--compare-plain] [--no-recovery] [--json] [--strength …]
 ```
 
@@ -224,6 +342,10 @@ veilmark gen -o original.png --size 640x480         # synthetic test page
 | `E_PAYLOAD: … exceeds the N-byte capacity` | Payload larger than this image holds | Shorten it, upscale the image, or use `inspect`/`minImageSize` |
 | `E_IMAGE_TOO_SMALL` | Image below ~128×128 for the smallest class | Use a bigger image |
 | `E_STRENGTH` | `d1`/`d2` invalid (`d2 > d1`, non-finite, ≤ 0), or an embed with steps below 8/4 | Fix the strength |
+| `E_PAYLOAD` from `screenTileRgba` / `screen-tile` | The screen tile carries at most 4 bytes | Pack the id (`packScreenId`, `hex:`), or use the image watermark for text |
+| `E_NOT_DETECTED` from `screen-extract`, `flat` < 0.2 | Too little flat, light background in the screenshot | Nothing to read: such a page cannot carry the screen watermark |
+| `E_NOT_DETECTED` from `screen-extract`, `pilot_z` ≈ 4–5 | The watermark is there but was destroyed (resize + JPEG) | Pass `--tile-px` if the scale is known; otherwise it is beyond the envelope (`docs/robustness.md`) |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE` from `screen-extract` | `--tile-px` outside 96..=768, or a screenshot over 4096×4096 | Fix the period; downscale the screenshot first — the reader finds the new period |
 | Extract works after PNG, fails after JPEG 20 | Below the quality floor | Export PNG, or raise strength |
 | Extract fails after crop/scale | Grid is position-keyed | `veilmark recover --original …` (needs ≥ ~60 % of the area) |
 | Browser: canvas is blank / `SecurityError` | Cross-origin image without CORS | `crossorigin="anonymous"` + CORS header |

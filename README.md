@@ -18,6 +18,11 @@ It is a from-scratch Rust re-implementation of the algorithm behind
   image reports *not detected* instead of returning garbage;
 - **template-matching recovery** of crop/scale attacks against the original.
 
+A second signal, the **screen watermark**, marks the *page* instead of a file:
+one 256×256 tile, one to two grey levels deep, repeated over the viewport. It
+puts a four-byte id into every screenshot of the page, and the id can still
+be read after the screenshot is cropped, downscaled or saved as JPEG.
+
 ```
 pixel in ──► YUV ──► Haar DWT (LL) ──► 4×4 DCT ──► key-shuffled SVD
                                                      │
@@ -30,11 +35,11 @@ pixel out ◄── YUV ◄── inverse DWT ◄── inverse DCT ◄──┘
 
 | | |
 |---|---|
-| Core algorithm | `veilmark-core` — zero dependencies, `#![forbid(unsafe_code)]`, 74 unit tests |
+| Core algorithm | `veilmark-core` — zero dependencies, `#![forbid(unsafe_code)]`, 94 unit tests |
 | Browser | `veilmark-wasm` → `veilmark` npm package (ESM / CJS / single-file IIFE / Worker) |
-| Forensics | `veilmark` CLI: `embed`, `extract`, `attack`, `robustness`, `recover`, `bench`, `inspect`, `sweep`, `gen` |
+| Forensics | `veilmark` CLI: `embed`, `extract`, `screen-tile`, `screen-extract`, `attack`, `robustness`, `recover`, `bench`, `inspect`, `sweep`, `gen` |
 | Performance (Node 24, single thread) | 1920×1080: embed ≈ 150 ms, extract ≈ 75 ms; 320×240: 11 ms / 5 ms |
-| wasm size | ≈ 122 KB raw, ≈ 57 KB gzip |
+| wasm size | ≈ 124 KB raw, ≈ 58 KB gzip |
 
 ## Embedding in a frontend
 
@@ -49,12 +54,12 @@ import { init, createVeilMark, embedBlob, extractBlob } from 'veilmark';
 await init();                                    // loads the .wasm next to the JS
 const wm = createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
 
-// Any Blob / File: a download, a camera frame, a generated report…
-const marked: Blob = await embedBlob(file, wm, 'user-10086|session-7f3a');
+// Any Blob / File the browser can decode as an image
+const marked: Blob = await embedBlob(file, wm, 'id-0000001|id-000000000');
 
 // Later, to verify (optional in the browser):
 const result = await extractBlob(marked, wm);
-console.log(result.text);                        // 'user-10086|session-7f3a'
+console.log(result.text);                        // 'id-0000001|id-000000000'
 ```
 
 Canvas helpers work on `HTMLCanvasElement` / `OffscreenCanvas`:
@@ -72,7 +77,7 @@ embedCanvas(canvas, wm, payload);                // reads ImageData, embeds, put
   (async () => {
     await VeilMark.init();                      // wasm is inlined in this build
     const wm = VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
-    const imageData = await VeilMark.embedImage(document.querySelector('img'), wm, 'user-10086');
+    const imageData = await VeilMark.embedImage(document.querySelector('img'), wm, 'id-0000001');
   })();
 </script>
 ```
@@ -85,7 +90,7 @@ embedCanvas(canvas, wm, payload);                // reads ImageData, embeds, put
 import { createWorker, embedInWorker, imageDataToRgba } from 'veilmark';
 const worker = createWorker();
 const rgba = await embedInWorker(worker, imageDataToRgba(imageData), width, height,
-                                 'user-10086', [1234, 5678]);
+                                 'id-0000001', [1234, 5678]);
 ```
 
 Requirements and caveats: WebAssembly + ES2020; `crossorigin="anonymous"` on
@@ -94,37 +99,75 @@ unreadable); CSP needs `'wasm-unsafe-eval'`. See `web/README.md`.
 
 ### Choosing the payload
 
-Use an **opaque identifier** (`user-10086|session-7f3a`), not personal data.
+Use an **opaque identifier**, not personal data.
 Shorter is more robust: 8 bytes repeat 19× per channel on a 640×480 image.
 A 256-byte payload needs 520×520 to fit at all (4220 coded bits) and repeats
 only 1.1× at 640×480, so it survives far less. `veilmark inspect --size WxH`
 prints the limits for any size.
 
+### Screen watermark: mark the whole page
+
+To mark the page itself, repeat one tile over the viewport. It is one to two
+grey levels deep and multiplied into the pixels, so it is hard to see on
+flat, light backgrounds, and the id can still be read after a screenshot is
+cropped, downscaled or saved as JPEG:
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const url = URL.createObjectURL(
+  await screenTileBlob(packScreenId('123456'), { blockSeed: 1234, payloadSeed: 5678 }));
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', zIndex: String(Number.MAX_SAFE_INTEGER),
+  pointerEvents: 'none', mixBlendMode: 'multiply',
+  backgroundImage: `url("${url}")`, backgroundRepeat: 'repeat',
+  backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+```
+
+The tile carries an **id of at most four bytes** (`packScreenId`: up to eight
+decimal digits, two per byte) — text needs the image watermark. It reads on
+flat, light background only; `docs/robustness.md` has what survives what.
+
 ## Extraction and forensics (CLI)
 
 ```console
-$ veilmark extract -i leaked.png --block-seed 1234 --payload-seed 5678
-user-10086|session-7f3a
-class=S32 bytes=23 ber=0.0000 confidence=0.827 crc=true
+$ veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678
+id-0000001|id-000000000
+class=S32 bytes=23 ber=0.0000 confidence=0.825 crc=true
 ```
 
 Exit status `3` means *not detected* (wrong keys, clean image, or destroyed
 watermark). The confidence value belongs in the forensic record.
 
-If the leaked image was cropped or scaled, give the original:
+If the image was cropped or scaled, give the original:
 
 ```console
-$ veilmark recover --original original.png -i leaked.png -o restored.png
+$ veilmark recover --original original.png -i copy.png -o restored.png
 estimate: x=128 y=96 w=384 h=288 scale=0.8000 score=0.987 (412 ms)
 restored 640x480 → restored.png
 $ veilmark extract -i restored.png --block-seed 1234 --payload-seed 5678
 ```
 
-`veilmark attack` chains attacks and extraction in one go (`croponly:0.1` =
-cut away — the shape `recover` undoes; `crop:0.1` = cut and pad back);
-`veilmark robustness` runs the full matrix below and can compare the dither
-against the plain lattice (`--compare-plain`); `veilmark sweep` prints the
-JPEG error-rate curve and `veilmark inspect` the capacity table.
+A screenshot of a page with the screen watermark is read with another command,
+which finds the tile's crop and scale on its own:
+
+```console
+$ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
+00123456
+pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
+```
+
+`veilmark screen-tile` renders the tile as a PNG file. `veilmark attack`
+chains attacks and extraction in one go (`croponly:0.1` = cut away — the
+shape `recover` undoes; `crop:0.1` = cut and pad back); `veilmark robustness`
+runs the full matrix below and can compare the dither against the plain
+lattice (`--compare-plain`); `veilmark sweep` prints the JPEG error-rate
+curve and `veilmark inspect` the capacity table.
 
 ## What it survives
 
@@ -142,12 +185,12 @@ captured run):
 | brightness ×0.9 / ×0.7 | ok | ok |
 | brightness ×1.1 (highlights clip) | **not detected** | **not detected** |
 | salt & pepper 1 % | ok (0.75) | ok (0.76) |
-| occlusion 3 blocks × 15 % | ok (0.77) | ok (0.79) |
-| rotate 45° and back | ok (0.50) | ok (0.56) |
+| occlusion 3 blocks × 15 % | ok (0.77) | ok (0.78) |
+| rotate 45° and back | ok (0.50) | ok (0.55) |
 | crop 10 % border, padded back | ok (0.53) | ok (0.56) |
-| crop 10 % height only / width only, padded back | ok (0.67) / ok (0.66) | ok (0.69) / ok (0.69) |
+| crop 10 % height only / width only, padded back | ok (0.67) / ok (0.66) | ok (0.68) / ok (0.68) |
 | crop 10 % + scale ×0.80 → `recover` (ncc 0.99) | ok (0.38) | – |
-| crop 10 % + scale ×1.25 → `recover` (ncc 0.99) | ok (0.44) | – |
+| crop 10 % + scale ×1.25 → `recover` (ncc 0.99) | ok (0.45) | – |
 
 `ok (c)` = payload recovered, `c` = confidence. The interesting column is the
 JPEG sweep (`veilmark sweep`), where the original lattice shows its dead zones
@@ -156,24 +199,31 @@ error rate before decoding:
 
 | JPEG q | 20 | 24 | 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 44 | 46+ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| dithered | 57 % | 30 % | 21 % | 18 % | **7.4 % ✓** | 0.5 % ✓ | 2.8 % ✓ | 1.4 % ✓ | 0.0 % ✓ | 0.2 % ✓ | 0.0 % ✓ | 0.0 % ✓ |
-| undithered | 33 % | 32 % | 11 % | 19 % | **19.5 % ✗** | 1.4 % ✓ | **22.8 % ✗** | 0.3 % ✓ | 0.0 % ✓ | **13.4 % ✓** | 1.1 % ✓ | 0.0 % ✓ |
+| dithered | 58 % | 29 % | 19 % | 16 % | **6.6 % ✓** | 0.3 % ✓ | 2.8 % ✓ | 1.3 % ✓ | 0.0 % ✓ | 0.0 % ✓ | 0.0 % ✓ | 0.0 % ✓ |
+| undithered | 36 % | 35 % | 13 % | 21 % | **22.0 % ✗** | 1.6 % ✓ | **23.6 % ✗** | 0.5 % ✓ | 0.0 % ✓ | **13.8 % ✓** | 1.3 % ✓ | 0.0 % ✓ |
 
-The dithered curve has no spike above 7.4 % at q ≥ 32, so every such quality
-decodes, while every q ≤ 30 does not. The original lattice spikes to ≈ 20 %
-at q = 32 and q = 36 (and ≈ 13 % at q = 42) while neighbouring settings sit
+The dithered curve has no spike above 6.6 % at q ≥ 32, so every such quality
+decodes, while every q ≤ 30 does not. The original lattice spikes to ≈ 22 %
+at q = 32 and q = 36 (and ≈ 14 % at q = 42) while neighbouring settings sit
 near 1 % — that is the dead zone. Whether a spike is fatal depends on the
-soft decoder's budget: it recovers 13.4 % here but not 19–23 %.
+soft decoder's budget: it recovers 13.8 % here but not 22–24 %.
 
 Quality floors by strength (`veilmark sweep --strength …`): standard q ≥ 32
-(q ≥ 28 with an 8-byte payload), strong q ≥ 24, 1920×1080 with a 16-byte
-payload q = 30. **Light has no clean floor at 18 bytes** (q = 38 ✓, q = 40–41
-fail at 9.7 %, q ≥ 42 ✓): use standard, or keep light payloads ≤ 8 bytes.
+(q ≥ 28 with an 8-byte payload), strong q ≥ 24, and a 16-byte payload on
+1920×1080 decodes from q = 24. **Light has no clean floor at 18 bytes**
+(q = 38 ✓, q = 39–40 fail at 8.5–10.1 %, q ≥ 41 ✓): use standard, or keep
+light payloads ≤ 8 bytes.
 
 Honest limits: **no** survival of resize/crop/rotation *without* recovery
 against the original; **no** survival of JPEG ≤ 15 or of photography of a
 screen; **no** protection against a modified client. The watermark is leak
 tracing, not access control — see `docs/security-model.md`.
+
+The screen watermark has its own envelope (`docs/robustness.md` → *Screen
+watermark*): every whole-page screenshot read back from PNG down to JPEG q50
+at 1×, 1.5× and 2×, and every downscale to 1080 wide down to q70. A plain
+region of 420×128 CSS px, cropped out alone, read back at q75. What does
+not: JPEG q60 after a downscale, and q65 on a 1× display for a region crop.
 
 ## Repository layout
 
