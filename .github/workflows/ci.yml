@@ -135,7 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release -p veilmark-cli
-      - name: gen → embed → extract → attack → recover → robustness → sweep
+      - name: gen → embed → extract → attack → recover → robustness → sweep → screen
         run: |
           set -euo pipefail
           # Absolute: the script cd's into a temp directory below.
@@ -143,16 +143,20 @@ jobs:
           mkdir -p /tmp/vm && cd /tmp/vm
           $V gen -o original.png --size 640x480
           $V inspect --input original.png
-          $V embed -i original.png -o marked.png --payload "user-10086|doc-908" --block-seed 1234 --payload-seed 5678
+          $V embed -i original.png -o marked.png --payload "id-0000001|id-0001" --block-seed 1234 --payload-seed 5678
           $V extract -i marked.png --block-seed 1234 --payload-seed 5678
           if $V extract -i original.png --block-seed 1234 --payload-seed 5678; then echo "clean image must not decode"; exit 1; fi
           $V attack -i marked.png -a jpeg:40 --block-seed 1234 --payload-seed 5678
           $V attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png --block-seed 1234 --payload-seed 5678
           # Exit code 3 ("not detected") is expected here: a bare crop breaks the
           # grid, and the point is to produce the input for `recover` below.
-          $V attack -i marked.png -a croponly:0.1 --save leaked.png --block-seed 1234 --payload-seed 5678 || test $? -eq 3
-          $V recover --original original.png -i leaked.png -o recovered.png
+          $V attack -i marked.png -a croponly:0.1 --save cropped.png --block-seed 1234 --payload-seed 5678 || test $? -eq 3
+          $V recover --original original.png -i cropped.png -o recovered.png
           $V extract -i recovered.png --block-seed 1234 --payload-seed 5678
-          $V robustness -i original.png --payload "user-10086|doc-908" --compare-plain --block-seed 1234 --payload-seed 5678
-          $V sweep -i original.png --payload "user-10086|doc-908" --jpeg-min 30 --jpeg-max 40 --block-seed 1234 --payload-seed 5678
+          $V robustness -i original.png --payload "id-0000001|id-0001" --compare-plain --block-seed 1234 --payload-seed 5678
+          $V sweep -i original.png --payload "id-0000001|id-0001" --jpeg-min 30 --jpeg-max 40 --block-seed 1234 --payload-seed 5678
           $V bench -i original.png --iterations 2 --block-seed 1234 --payload-seed 5678
+          # Screen watermark: the tile alone is a one-tile "screenshot", read blind.
+          $V screen-tile -o tile.png --payload hex:00123456 --block-seed 1234 --payload-seed 5678
+          test "$($V screen-extract -i tile.png --block-seed 1234 --payload-seed 5678)" = 00123456
+          if $V screen-extract -i original.png --block-seed 1234 --payload-seed 5678; then echo "clean image must not decode"; exit 1; fi
