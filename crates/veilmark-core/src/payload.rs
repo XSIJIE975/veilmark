@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn every_single_bit_flip_is_rejected() {
-        let bits = build_info_bits(b"user-10086", PayloadClass::S16);
+        let bits = build_info_bits(b"id-0000001", PayloadClass::S16);
         for i in 0..bits.len() {
             let mut copy = bits.clone();
             copy[i] ^= 1;
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn peek_header_ignores_crc_but_needs_a_plausible_header() {
-        let bits = build_info_bits(b"user-10086", PayloadClass::S16);
+        let bits = build_info_bits(b"id-0000001", PayloadClass::S16);
         assert_eq!(peek_header(&bits), Some((10, PayloadClass::S16)));
 
         // A damaged payload or CRC still leaves a usable header: that is the
