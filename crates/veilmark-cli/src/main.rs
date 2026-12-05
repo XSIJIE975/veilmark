@@ -3,7 +3,9 @@
 //! Embedding is the frontend's job (wasm); this tool is the forensic side:
 //! it extracts payloads from images that left the browser, measures how much
 //! abuse a watermark survives, and undoes crop/scale attacks when the
-//! original image is available.
+//! original image is available. For the *screen* watermark — the one a web
+//! page repeats over its whole viewport — it also renders the tile
+//! (`screen-tile`) and reads screenshots back (`screen-extract`).
 
 #![forbid(unsafe_code)]
 
@@ -13,13 +15,15 @@ use std::time::Instant;
 
 use clap::{Parser, Subcommand};
 use veilmark_core::image::{Rgb8, Rgba8};
-use veilmark_core::{Keys, Strength, Watermarker};
+use veilmark_core::{Keys, ScreenReader, Strength, Watermarker};
 
 mod imaging;
 mod robustness;
+mod screen;
 use imaging::{load_rgb, load_rgba};
 
-/// Blind image watermarking: embed, extract, benchmark, attack, recover.
+/// Blind image watermarking: embed, extract, benchmark, attack, recover —
+/// and mark and read whole pages (screen watermark).
 #[derive(Parser, Debug)]
 #[command(name = "veilmark", version, about, propagate_version = true)]
 struct Cli {
@@ -79,6 +83,51 @@ enum Command {
         #[arg(long)]
         best_effort: bool,
     },
+    /// Render the screen watermark tile (256×256 PNG, opaque, grey): the
+    /// image a web page repeats over its viewport as an overlay that is hard
+    /// to see on a flat, light page. Read it back with `screen-extract`.
+    ScreenTile {
+        /// Output PNG. It must stay lossless: JPEG would blur the tile's
+        /// one-level steps.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Payload: 1..=4 bytes — text (UTF-8), or hex with the `hex:`
+        /// prefix (`hex:00123456` is `123456` packed as two decimal digits
+        /// per byte).
+        #[arg(short, long)]
+        payload: String,
+        /// Block seed (pilot chips, their pattern, the inversions).
+        #[arg(long, default_value_t = 1)]
+        block_seed: u32,
+        /// Payload seed (tinted cells, coded-bit permutation).
+        #[arg(long, default_value_t = 1)]
+        payload_seed: u32,
+    },
+    /// Read the screen watermark from a page screenshot. Finds the tile
+    /// grid on its own, so the screenshot may be cropped, rescaled and
+    /// JPEG-compressed. Prints the four payload bytes as hex.
+    ScreenExtract {
+        /// Input image (PNG or JPEG).
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Block seed.
+        #[arg(long, default_value_t = 1)]
+        block_seed: u32,
+        /// Payload seed.
+        #[arg(long, default_value_t = 1)]
+        payload_seed: u32,
+        /// Tile period in image pixels when it is known (`256 × scale`; 384
+        /// for a page captured at 1.5× and not resized afterwards): skips
+        /// the period search.
+        #[arg(long, value_name = "PX")]
+        tile_px: Option<f32>,
+        /// Exit with status 0 even when no watermark is detected.
+        #[arg(long)]
+        allow_miss: bool,
+        /// Print the read (or the search diagnostics of a miss) as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Apply one or more attacks, then try to extract. With `--original`,
     /// geometric attacks are undone by template matching first.
     Attack {
@@ -115,7 +164,7 @@ enum Command {
         #[arg(short, long)]
         input: PathBuf,
         /// Payload text or `hex:` string.
-        #[arg(short, long, default_value = "user-10086|doc-908")]
+        #[arg(short, long, default_value = "id-0000001|id-0001")]
         payload: String,
         #[arg(long, default_value_t = 1)]
         block_seed: u32,
@@ -140,7 +189,7 @@ enum Command {
         #[arg(short, long)]
         input: PathBuf,
         /// Payload text or `hex:` string.
-        #[arg(short, long, default_value = "user-10086|doc-908")]
+        #[arg(short, long, default_value = "id-0000001|id-0001")]
         payload: String,
         #[arg(long, default_value_t = 1)]
         block_seed: u32,
@@ -378,6 +427,83 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                         ExitCode::from(2)
                     })
                 }
+            }
+        }
+        Command::ScreenTile {
+            output,
+            payload,
+            block_seed,
+            payload_seed,
+        } => {
+            let ext = output
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if ext != "png" {
+                return Err(format!(
+                    "{}: the screen tile must be a .png — a lossy format blurs its one-level steps",
+                    output.display()
+                ));
+            }
+            let payload = parse_payload(&payload)?;
+            let tile =
+                veilmark_core::screen_tile_rgba(&payload, Keys::new(block_seed, payload_seed))
+                    .map_err(|e| e.to_string())?;
+            let img = Rgba8::from_vec(
+                veilmark_core::screen::TILE_PX as u32,
+                veilmark_core::screen::TILE_PX as u32,
+                tile,
+            )
+            .map_err(|e| e.to_string())?;
+            imaging::save_image(&output, &img, 95)?;
+            println!(
+                "wrote the {}×{} screen tile for {} payload bytes → {}",
+                img.w,
+                img.h,
+                payload.len(),
+                output.display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ScreenExtract {
+            input,
+            block_seed,
+            payload_seed,
+            tile_px,
+            allow_miss,
+            json,
+        } => {
+            let rgba = load_rgba(&input)?;
+            let reader = ScreenReader::new(Keys::new(block_seed, payload_seed));
+            let t0 = Instant::now();
+            let probe = match tile_px {
+                Some(t) => reader.probe_rgba_at(&rgba.data, rgba.w, rgba.h, t),
+                None => reader.probe_rgba(&rgba.data, rgba.w, rgba.h, None),
+            }
+            .map_err(|e| e.to_string())?;
+            let line = screen::diagnostics(&probe, t0.elapsed().as_millis());
+            if json {
+                println!("{}", screen::to_json(&probe));
+                eprintln!("{line}");
+                Ok(ExitCode::SUCCESS)
+            } else if let Some(report) = &probe.report {
+                println!("{}", report.payload_hex());
+                eprintln!("{line}");
+                Ok(ExitCode::SUCCESS)
+            } else {
+                eprintln!(
+                    "no valid screen watermark in {} ({}x{}) with these keys",
+                    input.display(),
+                    rgba.w,
+                    rgba.h
+                );
+                eprintln!("{line}");
+                Ok(if allow_miss {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(3)
+                })
             }
         }
         Command::Attack {
