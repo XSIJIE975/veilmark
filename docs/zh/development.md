@@ -17,7 +17,7 @@
 ## 目录与依赖策略
 
 ```
-crates/veilmark-core      算法与格式，零依赖
+crates/veilmark-core      图片水印 + 整页水印（算法与格式），零依赖
 crates/veilmark-wasm      wasm-bindgen 薄层（校验 + 错误映射）
 crates/veilmark-recover   基于原图的多尺度 NCC 裁剪/缩放还原
 crates/veilmark-attacks   攻击生成（CLI 与测试共用）
@@ -47,10 +47,14 @@ GLOSSARY.md               术语表
 | `image.rs` | `Gray8/Rgb8/Rgba8`、面积/双线性缩放、裁剪/粘贴、`document_like` | recover/attacks/CLI 共用 |
 | `watermarker.rs` | `Watermarker`、`Strength`、`ExtractReport`、分块循环、并行分带 | 唯一有状态类型 |
 | `error.rs` | `Error` + 稳定 `code()`（`E_*`） | wasm 层原样复用 |
+| `fft.rs` | 2 的幂长度的基-2 复数 FFT，支持跨步寻址 | 只有整页读取器的导频锁定在用；crate 私有 |
+| `screen/mod.rs` | 整页瓦片：由密钥推出的小块布局、瓦片渲染、4 字节信封、`ScreenReader` 的公开类型 | 规范见 `docs/format.md` 第二部分；抽样顺序**属于格式** |
+| `screen/deficit.rs` | 平坦底色的亏缺图（形态学 range 门限、33×33 局部均值） | 读取器的前端 |
+| `screen/reader.rs` | 按瓦片周期折叠、FFT 导频锁定、软解码、周期搜索 | 只给 CLI 用——太大，不进 wasm 包 |
 
 ## 不可破坏的不变量
 
-1. **格式是版本化的，不是偶然的。** 改动 `rng.rs` 的抽样顺序、`qim.rs` 的格点、`payload.rs` 的信封或 `watermarker.rs` 的置换，都会改变"哪些图能解出"。必须升 `payload::VERSION`、更新 `docs/format.md`、写 ADR。
+1. **格式是版本化的，不是偶然的。** 改动 `rng.rs` 的抽样顺序、`qim.rs` 的格点、`payload.rs` 的信封或 `watermarker.rs` 的置换，都会改变"哪些图能解出"；`screen/mod.rs` 里的小块布局与信封同理，改了就是"哪些截图能解出"。必须升 `payload::VERSION`、更新 `docs/format.md`、写 ADR。
 2. **跨平台逐位确定。** 与 wasm 对齐的构建不得开 `-C target-cpu=native`；测试断言"并行 == 串行"逐字节相等。
 3. **对调用方输入不 panic。** 所有公开入口校验尺寸/缓冲长度/载荷大小/类别容量，返回 `Error`；panic 只留给内部不变量（`debug_assert!`）。
 4. **core 零依赖**、`#![forbid(unsafe_code)]`、`#![deny(missing_docs)]`。
@@ -59,13 +63,13 @@ GLOSSARY.md               术语表
 ## 构建与测试
 
 ```console
-cargo test --workspace --release                     # 原生：115 个测试（另有 4 个 wasm 目标测试）
+cargo test --workspace --release                     # 原生：138 个测试（另有 5 个 wasm 目标测试；1 个长测试默认忽略）
 cargo test -p veilmark-core --features parallel      # 含并行一致性测试
-cargo test -p veilmark-wasm --target wasm32-unknown-unknown   # 需匹配版本的 runner
+cargo test -p veilmark-wasm --target wasm32-unknown-unknown   # 5 个测试；需匹配版本的 runner
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
-cd web && npm install && npm run build && npm test   # 118 项断言
+cd web && npm install && npm run build && npm test   # 141 项断言
 ```
 
 `.cargo/config.toml` 用的是裸名 `wasm-bindgen-test-runner`，所以先装匹配版本：`cargo install wasm-bindgen-cli --version 0.2.130`（CI 也是这么做的）。若本机 PATH 里是旧版 runner，用 `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=/path/to/runner` 对单条命令覆盖。
@@ -78,11 +82,12 @@ cd web && npm install && npm run build && npm test   # 118 项断言
 | 格式 | core 单测 | 信封每个单比特翻转都被拒；每个类别往返；随机比特 CRC 通过率 ≈ 1/65536 |
 | 管线 | core 单测 | RGBA/RGB 往返、奇数尺寸、最小图、纯色/全黑/全白、错种子/错强度/关抖动 → 未检测到、1…256 字节、PSNR 下限 |
 | 并行 | core（feature） | 并行与串行**逐字节一致**（此测试抓到过丢通道 bug） |
+| 整页瓦片 | core 单测 | 瓦片与**仅凭 `docs/format.md` 写出的独立参考**逐像素一致（MT19937 用 numpy RandomState）——`tile_matches_the_independent_reference` 钉住 4 组（载荷, 密钥）的 FNV-1a 指纹；信封每个单比特翻转都被拒；合成截图盲读：原生倍率、任意起点裁切（并报出起点）、缩放（周期搜索）、错密钥与干净页 → 未检测到；不足一块瓦片的条形裁切在 1.5× / 2× 下保持真实比例（曾会被拉伸成整块瓦片） |
 | wasm 边界 | `veilmark-wasm/tests/wasm.rs` | wasm 内嵌入/提取、wasm32 溢出拒绝、助手语义 |
 | 攻击 | `veilmark-attacks` | 多质量 JPEG PSNR、缩放/裁剪/补回不变量、噪声确定性、旋转 90/180/360 |
 | 还原 | `veilmark-recover` | 10 组随机裁剪+缩放 ≤1 px、退化输入、端到端"水印→裁剪缩放→还原→提取" |
-| 包 | `web/test/smoke.mjs` | CJS/ESM/IIFE/Worker 表面、浏览器助手报错、位图打包、logo 端到端 |
-| CLI | CI | gen → inspect → embed → extract → 空图被拒 → attack → recover → robustness → sweep → bench |
+| 包 | `web/test/smoke.mjs` | CJS/ESM/IIFE/Worker 表面、浏览器助手报错、位图打包、logo 端到端、`packScreenId` 与整页瓦片的载荷上限 |
+| CLI | CI | gen → inspect → embed → extract → 空图被拒 → attack → recover → robustness → sweep → bench → screen-tile → screen-extract → 干净图被拒 |
 
 鲁棒性**数字**不是测试，而是 `veilmark robustness` / `sweep` 在当机实测的产物，文档表格可随时重算。
 

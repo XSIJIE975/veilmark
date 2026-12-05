@@ -8,7 +8,7 @@ inline as base64 and exposes `window.VeilMark` (auto-initialised on load).
 <script src="../../web/dist/veilmark.iife.js"></script>
 <script>
   const wm = VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
-  VeilMark.embedCanvas(canvas, wm, 'user-10086');          // in place
+  VeilMark.embedCanvas(canvas, wm, 'id-0000001');          // in place
   const { text, confidence } = VeilMark.extractCanvas(canvas, wm);
 </script>
 ```

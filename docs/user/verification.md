@@ -1,7 +1,6 @@
 # Reading a watermark back
 
-Two ways: in the browser for QA, or with the CLI for anything you may need to
-show someone else.
+Two ways: in the browser for a quick check, or with the CLI for a record.
 
 ## In the browser
 
@@ -32,9 +31,9 @@ has no attack matrix. For a forensic record, use the CLI.
 ## With the CLI
 
 ```console
-$ veilmark extract -i leaked.png --block-seed 1234 --payload-seed 5678
-user-10086|doc-908
-class=S32 bytes=18 ber=0.0000 confidence=0.827 crc=true
+$ veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678
+id-0000001|id-0001
+class=S32 bytes=18 ber=0.0000 confidence=0.824 crc=true
 ```
 
 Exit codes are designed for scripting:
@@ -54,28 +53,28 @@ The watermark is tied to the pixel grid. Give the CLI the original image and it
 can estimate the geometry, put the content back, and read it:
 
 ```console
-$ veilmark recover --original original.png -i leaked.png -o restored.png
+$ veilmark recover --original original.png -i copy.png -o restored.png
 estimate: x=64 y=48 w=512 h=384 scale=1.0000 score=0.999 (350 ms)
 restored 640×480 → restored.png
 $ veilmark extract -i restored.png --block-seed 1234 --payload-seed 5678
-user-10086|doc-908
+id-0000001|id-0001
 ```
 
 - `score` is the match quality (NCC). Below 0.5 the estimate is unreliable —
-  usually because the leaked image has margins or padding the original lacks.
+  usually because the image has margins or padding the original lacks.
 - Recovery needs the original **at its embedded resolution** and at least
   ~60 % of the image area. A 5× crop cannot be recovered; the blocks that
   carried the payload no longer exist.
 - Cost grows with area: 640×480 ≈ 0.25 s, 1080p ≈ 1–2 s, 4K ≈ tens of seconds.
   For very large images, downscale both files by the same factor first.
 
-### Reproducing an attack for court/intake
+### Reproducing an attack
 
 ```console
 veilmark attack -i marked.png -a jpeg:40 -a brightness:0.9
-veilmark attack -i marked.png -a croponly:0.1 --save leaked.png
-veilmark robustness -i original.png --payload "user-10086|doc-908" --compare-plain
-veilmark sweep -i original.png --payload "user-10086|doc-908" --jpeg-min 20 --jpeg-max 60
+veilmark attack -i marked.png -a croponly:0.1 --save cropped.png
+veilmark robustness -i original.png --payload "id-0000001|id-0001" --compare-plain
+veilmark sweep -i original.png --payload "id-0000001|id-0001" --jpeg-min 20 --jpeg-max 60
 ```
 
 `robustness` and `sweep` re-embed the payload into *your* original and measure
@@ -91,6 +90,33 @@ This returns the strongest candidate even when the checksum fails, with
 `crc=false` and a warning. It exists to triage: "is there any signal left?".
 A clean image also returns bytes here, so **never** record a `crc=false`
 payload as a detection, and the exit status stays `3`.
+
+## Reading a screenshot (screen watermark)
+
+A page that repeats the screen tile is read with a different command. It
+finds the tile on its own, so the screenshot may be a region, resized and
+JPEG-compressed:
+
+```console
+$ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
+00123456
+pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
+```
+
+`00123456` is the payload as hex: the id `123456` packed two decimal digits
+per byte and zero-padded on the left, so dropping the leading zeros gives the
+id back (an id that itself starts with zeros reads back without them — match
+on the number). The second line is the record: `tile_px` is the tile period the
+screenshot was read at (`256 × scale`), `flat` how much of it was flat and
+light enough to read, `folds` how many periods were tried.
+
+- Exit codes are those of `extract`. `--json` prints the same as one object.
+- If you know the scale, pass it: `--tile-px 384` for a page captured at 1.5×
+  and not resized afterwards. Without it a resized screenshot costs ≈ 9 s
+  instead of ≈ 0.5 s.
+- A clean screenshot, a page without enough flat light background, or a
+  screenshot damaged beyond the envelope gives exit `3` and no payload. What
+  survives is tabulated in [limits.md](limits.md).
 
 ## Reading a logo
 
@@ -109,5 +135,6 @@ pixels a given image can hold before you embed.
 | exit 3, confidence < 0.1 | no watermark, or different seeds/strength | confirm the pair used at embed time |
 | exit 3, confidence 0.2–0.5 | watermark present but damaged | recover geometry, or accept the loss |
 | exit 3 after a crop/scale | grid misaligned | `veilmark recover --original …` |
+| exit 3 from `screen-extract`, `flat` below 0.2 | too little flat, light background | nothing to read on this page |
 | exit 2 | bad call or unreadable file | read the message; it names the real limit |
 | works as PNG, fails as JPEG q20 | below the compression floor | ask for the original export, or raise strength next time |

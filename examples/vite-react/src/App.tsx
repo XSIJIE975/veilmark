@@ -5,7 +5,7 @@ import { useVeilMark } from './hooks/useVeilMark';
 type Strength = 'light' | 'standard' | 'strong';
 
 export default function App() {
-  const [payload, setPayload] = useState('user-10086');
+  const [payload, setPayload] = useState('id-0000001');
   const [strength, setStrength] = useState<Strength>('standard');
   const [file, setFile] = useState<File | null>(null);
   const [originalUrl, setOriginalUrl] = useState('');

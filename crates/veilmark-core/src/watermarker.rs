@@ -1002,8 +1002,8 @@ mod tests {
         let img = synth_image(320, 240);
         let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
         for payload in [
-            &b"u:10086"[..],
-            b"user-10086|doc-908|2026-12-01",
+            &b"id:0001"[..],
+            b"id-0000001|id-0001|id-0000002",
             &[0u8; 64][..],
         ] {
             let marked = wm.embed_rgba(&img, 320, 240, payload).unwrap();
@@ -1304,11 +1304,11 @@ mod tests {
         let img = synth_image(320, 240);
         let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
         let marked = wm
-            .embed_rgba(&img, 320, 240, "用户-10086".as_bytes())
+            .embed_rgba(&img, 320, 240, "编号-00001".as_bytes())
             .unwrap();
         let r = wm.extract_rgba(&marked, 320, 240).unwrap();
-        assert_eq!(r.text().as_deref(), Some("用户-10086"));
-        assert_eq!(r.payload_hex(), "e794a8e688b72d3130303836");
+        assert_eq!(r.text().as_deref(), Some("编号-00001"));
+        assert_eq!(r.payload_hex(), "e7bc96e58fb72d3030303031");
     }
 
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]

@@ -1,6 +1,6 @@
 [package]
 name = "veilmark-core"
-description = "Blind image watermarking (DWT-DCT-SVD, dithered QIM, convolutionally coded payload) — pure Rust, zero dependencies"
+description = "Blind image watermarking (DWT-DCT-SVD, dithered QIM, convolutionally coded payload) and the screen watermark for page screenshots — pure Rust, zero dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

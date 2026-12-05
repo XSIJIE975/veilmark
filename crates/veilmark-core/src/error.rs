@@ -55,6 +55,16 @@ pub enum Error {
     },
     /// `d1`/`d2` must be finite and `d2 <= d1`.
     InvalidStrength(String),
+    /// The tile period handed to the screen reader is not finite or lies
+    /// outside the range it searches.
+    InvalidTilePeriod {
+        /// The rejected period, in image pixels.
+        tile_px: f32,
+        /// Smallest accepted period, in image pixels.
+        min: f32,
+        /// Largest accepted period, in image pixels.
+        max: f32,
+    },
     /// No payload class passed the CRC check: the image is not watermarked
     /// with these keys/strength, or the watermark was destroyed.
     NotDetected {
@@ -75,6 +85,7 @@ impl Error {
             Error::ImageTooSmall { .. } => "E_IMAGE_TOO_SMALL",
             Error::PayloadInvalid { .. } | Error::PayloadTooLarge { .. } => "E_PAYLOAD",
             Error::InvalidStrength(_) => "E_STRENGTH",
+            Error::InvalidTilePeriod { .. } => "E_TILE_PERIOD",
             Error::NotDetected { .. } => "E_NOT_DETECTED",
         }
     }
@@ -104,6 +115,10 @@ impl fmt::Display for Error {
                 write!(f, "payload of {len} bytes exceeds the {max}-byte capacity of this image")
             }
             Error::InvalidStrength(msg) => write!(f, "invalid strength: {msg}"),
+            Error::InvalidTilePeriod { tile_px, min, max } => write!(
+                f,
+                "tile period {tile_px} px is outside the supported range {min}..={max} px"
+            ),
             Error::NotDetected { best_margin } => match best_margin {
                 Some(m) => write!(
                     f,
@@ -153,6 +168,11 @@ mod tests {
             },
             Error::PayloadInvalid { len: 0, max: 8 },
             Error::InvalidStrength("x".into()),
+            Error::InvalidTilePeriod {
+                tile_px: f32::NAN,
+                min: 96.0,
+                max: 768.0,
+            },
             Error::NotDetected { best_margin: None },
         ];
         let mut codes: Vec<&str> = errors.iter().map(Error::code).collect();

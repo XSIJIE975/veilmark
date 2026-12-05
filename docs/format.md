@@ -3,6 +3,11 @@
 This document defines the embedded signal precisely enough to write an
 independent decoder. Field order and numeric conventions are normative.
 
+Two signals share the keys and the code. **Part I** (§1–7) is the image
+watermark, written into a picture's own pixels. **Part II** (§8–11) is the
+screen watermark, the tile a web page repeats over its whole viewport so
+that every screenshot of the page carries an id.
+
 ## 1. Keys and parameters
 
 | Name | Type | Role |
@@ -136,3 +141,142 @@ it: measured on synthetic fills, the largest per-pixel change is ≈ 18 levels
 on pure white (255), ≈ 14 on a 240 fill, and ≤ 14 on a document-like page.
 Expect a faint 8-px lattice on large flat backgrounds; add texture or lower
 the strength if that matters.
+
+---
+
+# Part II — The screen watermark
+
+The image watermark needs a fixed pixel grid and some texture to hide in. A
+screenshot of a page has neither: its crop and scale are unknown, and a
+flat area has no texture. The screen watermark is a second signal for that
+case: the web page repeats one tile over its whole viewport, and the reader
+finds the tile again in a screenshot of any crop and scale.
+§8–10 are normative; §11 describes the reference reader.
+
+## 8. The tile
+
+A tile is 256×256 px, opaque and grey: 32×32 square chips of 8×8 px, chip
+`cy·32 + cx` at chip column `cx`, row `cy`. Every pixel is
+`255 − dark − tinted` in all three channels (alpha 255), which gives three
+levels — 255, 254 and 253:
+
+| | Where | Meaning |
+|---|---|---|
+| `dark` | one bit per chip (§10) | a dark chip is one level darker than its cell's background |
+| `tinted` | one bit per 128×128 px cell | the two cells of one diagonal have their background one level darker |
+
+- **256 pilot chips** (25 %) carry a key-derived pattern. The reader
+  cross-correlates it with a screenshot to find the tile grid.
+- **768 data chips** repeat the 124 coded bits of the screen envelope (§9):
+  data chip *k* carries coded bit `perm[k mod 124]`. Every coded bit is
+  repeated by six data chips, the first 24 by seven.
+
+The tinted cells close a hole of the one-level design. JPEG quantises each
+8×8 block's mean, and at some qualities (58–60, 65–67 on libjpeg's table)
+white and "one darker" fall on the same step — a page with only one-level
+chips is erased whole. "One darker" and "two darker" never share a step, so
+the signal survives every quality in the measured range, 50–95.
+
+The tile reaches the captured pixels through a CSS overlay:
+
+```css
+.overlay {
+  position: fixed; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+  background: url(tile.png) repeat; background-size: 256px 256px;
+  image-rendering: pixelated;
+}
+```
+
+`mix-blend-mode: multiply` composes `page × tile / 255` **into** the pixels,
+so a screenshot holds the page darkened by 0, 1 or 2 levels on a repeating
+256-CSS-pixel grid: nearest-neighbour scaled to the device pixel ratio and
+anchored at the viewport's top-left corner. A translucent overlay would only
+*cover* the page, and the compositor would drop it from the capture. The tile
+must stay lossless (PNG); JPEG would blur its one-level steps.
+
+## 9. Screen envelope
+
+```
+envelope = magic(0x56, 8b) | payload (1..=4 bytes, then zero bytes up to 4)
+           | CRC-16/CCITT-FALSE of the 5 bytes before it (16b)
+```
+
+56 bits, MSB-first, through the convolutional code of §6 (same register
+convention, six zero tail bits): 124 coded bits. There is no version or
+length field. The magic byte is the format tag — an incompatible future
+format takes another value — and the payload is always four bytes: a shorter
+id is followed by zero bytes, which the reader returns with it.
+
+The envelope is deliberately much smaller than an image watermark's. A tile
+repeats about thirty times over a page, and each coded bit costs six data
+chips, so every bit that stays out of the envelope puts more signal behind
+the ones that remain (ADR-0004 has the measurement).
+
+A payload is an id, not text. Four bytes hold a 32-bit number, or eight
+decimal digits packed two per byte — `'123456'` → `00 12 34 56`, which is
+what `packScreenId` does. Six ASCII digits do not fit.
+
+## 10. Key-derived layout
+
+```
+rng = MT19937(block_seed)
+order      = rng.shuffle(0..1024)          (Fisher–Yates from the top, as in §6)
+pilot      = order[0..256]                 (chip indices)
+pilot_dark = [rng.double() < 0.5] × 1024   (one draw per chip, in chip order)
+inverted   = [rng.double() < 0.5] × 1024
+
+rng = MT19937(payload_seed)
+diagonal   = rng.interval_inclusive(1)     (0 or 1)
+perm       = rng.shuffle(0..124)
+```
+
+- A pilot chip `c` is dark iff `pilot_dark[c]`.
+- `order[256 + k]` is data chip *k*. It is dark iff
+  `(coded[perm[k mod 124]] == 1) != inverted[order[256 + k]]`.
+- The 128-px cells are numbered in reading order: top-left 0, top-right 1,
+  bottom-left 2, bottom-right 3. Cells `diagonal` and `3 − diagonal` are
+  tinted.
+
+One layout serves every payload: the seeds fix which chips are pilots, the
+pilot pattern, the inversions, the tinted diagonal and the bit permutation;
+only the coded bits change with the payload.
+
+## 11. The reference reader (informative)
+
+`veilmark screen-extract` and `ScreenReader` read a screenshot without
+knowing its crop or scale. Any decoder that validates the envelope is
+equivalent; this is what the reference one does.
+
+1. **Deficit map.** Luma `0.299R + 0.587G + 0.114B` per pixel. A pixel is
+   *read* only where its 17×17 neighbourhood is flat (luma range < 8, blue
+   range < 10) and light (luma > 120), with a weight that ramps from 0 at
+   luma 120 to 1 at 220. Its deficit is the weighted mean luma of the 33×33
+   neighbourhood minus its own luma — about +1 on a dark chip. A difference
+   of 3 or more is content, and is dropped. Content therefore carries
+   nothing; the page's flat, light background carries all.
+2. **Resample and fold.** For a candidate tile period `t` (image px), the
+   deficit and weight planes are rescaled by `256 / t` — area averaging
+   when shrinking, bilinear when enlarging, numerator and denominator
+   together so masked pixels never bleed — and summed modulo one tile. The
+   rescaled image keeps its own proportions in a plane of at least one tile,
+   the rest of which stays empty: a region thinner than a tile is never
+   stretched to fill it. The fold's mean is removed.
+3. **Lock.** The fold is circularly cross-correlated with the pilot plane
+   (+1 or −1 on pilot chips, 0 elsewhere) by FFT. The peak's z-score
+   `(peak − mean) / std` over the 256² correlation map says how clearly the
+   grid was found; its position is the tile origin.
+4. **Decode.** Each data chip contributes the mean deficit of its inner 6×6
+   pixels, negated where the chip is inverted. The chips of a coded bit are
+   averaged, weighted by how many screenshot pixels folded into each. Then
+   soft-decision Viterbi and the envelope check, as in §6.
+5. **Search.** With the period unknown, the common device pixel ratios are
+   folded first (tile periods 256, 320, 384, 448, 512, 640, 768 px) over the
+   whole image. Otherwise the period is swept in ×1.008 steps over
+   96..=768 px on the densest 1024×1024 region, refined around the three
+   best with a 0.25 px step, and the six best distinct candidates are
+   polished in 0.05 px steps over the whole image, decoding at every step.
+   The first fold whose envelope validates wins.
+
+Limits: screenshots up to 2²⁴ pixels (≈ 4096²), tile periods 96..=768 px — a
+tile shown at 0.375× to 3× its CSS size — and at least 1 000 readable
+pixels. Reading is CLI tooling: the wasm package only builds the tile.

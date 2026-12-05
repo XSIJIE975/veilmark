@@ -13,8 +13,8 @@ a server, and no network call after the wasm has loaded.
 | IIFE | `dist/veilmark.iife.js` | `<script>` tags, jQuery-era pages, `file://`, CDNs | **inline base64**, no request |
 | Worker | `dist/worker.mjs` | off-main-thread embedding | `fetch` (URL form) or inline (Blob form) |
 
-Sizes (gzip): wasm 56.8 KB · `index.mjs` 8.4 KB · worker 4.0 KB · IIFE with
-inline wasm 80.0 KB.
+Sizes (gzip): wasm 59.0 KB · `index.mjs` 8.8 KB · worker 4.0 KB · IIFE with
+inline wasm 82.4 KB.
 
 ## The four steps
 
@@ -27,8 +27,8 @@ const wm = createVeilMark({                                   // 2. engine
   payloadSeed: 5678,
   strength: 'standard',                                       // optional
 });
-const marked = await embedBlob(file, wm, 'user-10086|s-7f3a'); // 3. embed
-// 4. keep the payload <-> user mapping on the server
+const marked = await embedBlob(file, wm, 'id-0000001|id-0001'); // 3. embed
+// 4. keep the record of what each payload stands for on the server
 ```
 
 `init()` is idempotent; concurrent calls share one promise; a failed load can
@@ -38,7 +38,7 @@ be retried. The IIFE build initialises automatically at load.
 
 | Name | Required | Notes |
 |---|---|---|
-| `blockSeed`, `payloadSeed` | yes | integers in `[0, 2³²−1]`. Rotate them per tenant / release window and store the mapping server-side. They are **not secrets** — see `docs/security-model.md`. |
+| `blockSeed`, `payloadSeed` | yes | integers in `[0, 2³²−1]`. When you change them, store which pair was used when on the server. They are **not secrets** — see `docs/security-model.md`. |
 | `strength` | no | `'light'`, `'standard'` (default), `'strong'`, or `{ d1, d2 }`. Bigger survives more JPEG but is more visible. Both sides must agree. |
 | payload | yes | string (UTF-8, ≤ 256 **bytes**) or `Uint8Array`; a packed bitmap for image watermarks. |
 
@@ -69,7 +69,7 @@ canvas.getContext('2d')!.putImageData(imageData, 0, 0);
 preview.replaceChildren(canvas);
 ```
 
-### Canvas / chart / report export (in place)
+### Canvas (in place)
 
 ```ts
 embedCanvas(canvas, wm, payload);          // reads, embeds, writes back
@@ -164,7 +164,7 @@ export function useVeilMark(blockSeed: number, payloadSeed: number) {
 <img id="photo" src="./photo.png">
 <script>
   document.getElementById('photo').addEventListener('load', async (e) => {
-    const imageData = await VeilMark.embedImage(e.target, VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 }), 'user-10086');
+    const imageData = await VeilMark.embedImage(e.target, VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 }), 'id-0000001');
     document.querySelector('canvas').getContext('2d').putImageData(imageData, 0, 0);
   });
 </script>
@@ -173,17 +173,54 @@ export function useVeilMark(blockSeed: number, payloadSeed: number) {
 The IIFE needs `atob` (all browsers) and WebAssembly. It works from `file://`
 because nothing is fetched.
 
+### Mark the whole page (screen watermark)
+
+Not an embed call. One 256×256 tile, repeated over the viewport as a fixed
+overlay that multiplies into the page, puts a four-byte id into every
+screenshot of the page. One tile per id:
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const blob = await screenTileBlob(packScreenId('123456'), { blockSeed: 1234, payloadSeed: 5678 });
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', pointerEvents: 'none',
+  zIndex: String(Number.MAX_SAFE_INTEGER),
+  mixBlendMode: 'multiply',                          // multiplies INTO the page's pixels
+  backgroundImage: `url("${URL.createObjectURL(blob)}")`,
+  backgroundRepeat: 'repeat', backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+```
+
+- Nothing runs afterwards: the overlay is one composited element that the
+  browser does not re-render with the page.
+- `packScreenId` takes 1–8 decimal digits and packs two per byte; any
+  `Uint8Array` of 1–4 bytes works as well. More is `E_PAYLOAD`; text does
+  not fit.
+- The tile is one to two grey levels deep and reads only where the page is
+  flat and light. A page without such background carries nothing to read.
+- Read a screenshot back with `veilmark screen-extract -i shot.jpg
+  --block-seed … --payload-seed …`. `veilmark screen-tile` writes the same
+  tile as a PNG file.
+- The format is in `docs/format.md` (Part II), the reasoning in
+  `docs/adr/0004-screen-watermark.md`, what survives in `docs/user/limits.md`.
+
 ## Where to embed
 
 | Surface | Call | Cost |
 |---|---|---|
-| One image the user is viewing/saving | `embedImage` / `embedCanvas` | one full-image pass |
-| Downloads and exports | `embedBlob` / `embedUrl` | same |
-| Every image on a page (policy = "global watermark") | intercept at your data layer (the component that owns the `<img src>`) and embed before setting `src`; per-image cost grows with area | 1080p ≈ 150 ms each, so batch in a Worker |
+| One image | `embedImage` / `embedCanvas` | one full-image pass |
+| An image as a file or URL | `embedBlob` / `embedUrl` | same |
+| Every image on a page | intercept at your data layer (the component that owns the `<img src>`) and embed before setting `src`; per-image cost grows with area | 1080p ≈ 150 ms each, so batch in a Worker |
+| Every **screenshot** of the page | repeat the screen tile as an overlay (`screenTileBlob`) | one small tile per id; nothing per frame |
 | Whole-page rasterisation (text included) | out of scope of this library: rasterise with html2canvas/snapdom first, then `embedCanvas` | loses text selection, SEO, accessibility |
 
-Prefer embedding **at export/preview time** (the A path in the original
-research) rather than replacing the live DOM.
+Prefer embedding **when the image is exported or prepared for preview**
+rather than replacing the live DOM.
 
 ## Error handling
 
@@ -194,7 +231,7 @@ All failures are `Error` objects whose message starts with a stable code.
 |---|---|---|
 | `E_NOT_DETECTED` | No valid watermark (clean image, wrong seeds/strength, destroyed) | Not an exception condition for the *embedder*; in verification UI show "no watermark found" |
 | `E_IMAGE_TOO_SMALL` | Image below the smallest class | Choose a bigger image or accept no watermark |
-| `E_PAYLOAD` | Empty, too large for this image, or invalid bitmap | Shorten the payload / pack a smaller bitmap |
+| `E_PAYLOAD` | Empty, too large for this image, invalid bitmap, or more than 4 bytes for the screen tile | Shorten the payload / pack a smaller bitmap / `packScreenId` |
 | `E_STRENGTH` | Invalid `d1`/`d2` | Use a preset |
 | `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | Bad call (wrong buffer size, zero dims, > 2²⁶ px) | Fix the call site |
 | anything else | A bug | Report with the browser version and input size |
@@ -231,6 +268,10 @@ Offline and authoritative: save the file and run
 `veilmark recover` — or `veilmark attack --original …` — for geometric attacks). The
 browser and the CLI read the same format; the CLI adds recovery and the
 robustness matrix.
+
+A **screenshot** of a page that repeats the screen tile is read with
+`veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …`, which
+prints the four bytes as hex.
 
 ## Comparing with the Python original
 

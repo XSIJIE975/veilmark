@@ -16,6 +16,7 @@ import {
   capacity,
   createVeilMark,
   packBitmap,
+  packScreenId,
   unpackBitmap,
   embedBlob,
   embedCanvas,
@@ -36,6 +37,11 @@ import {
   minImageSize,
   presetSteps,
   rgbaToImageData,
+  SCREEN_MAX_PAYLOAD,
+  SCREEN_TILE_PX,
+  screenTileBlob,
+  screenTileImageData,
+  screenTileRgba,
   toPayloadBytes,
   VeilMark,
   version,
@@ -45,7 +51,7 @@ import { markReady } from './ready';
 /** Injected by `build.mjs`: the wasm binary as base64. */
 declare const __VEILMARK_WASM_B64__: string;
 
-export type { EncodeOptions, CreateVeilMarkOptions, Payload, StrengthSpec } from './core';
+export type { EncodeOptions, CreateVeilMarkOptions, Payload, ScreenTileOptions, StrengthSpec } from './core';
 
 function base64ToBytes(base64: string): Uint8Array {
   if (typeof atob !== 'function') throw new Error('veilmark: this environment has no atob() to decode the inline wasm.');
@@ -81,6 +87,7 @@ export {
   capacity,
   createVeilMark,
   packBitmap,
+  packScreenId,
   unpackBitmap,
   embedBlob,
   embedCanvas,
@@ -101,6 +108,11 @@ export {
   minImageSize,
   presetSteps,
   rgbaToImageData,
+  SCREEN_MAX_PAYLOAD,
+  SCREEN_TILE_PX,
+  screenTileBlob,
+  screenTileImageData,
+  screenTileRgba,
   toPayloadBytes,
   VeilMark,
   version,

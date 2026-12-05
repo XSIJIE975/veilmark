@@ -16,7 +16,7 @@
 | `wasmUrl`（init） | URL / 字节 / Module | 同目录文件 | 特殊托管方式时才需要 |
 | `type`、`quality`（embedBlob） | `'image/png' \| 'image/jpeg'`，0…1 | `image/png` | 输出编码。**优先 PNG**：JPEG ≤ 30 可能在导出时就把水印毁掉 |
 
-种子**不是密码**：它们在前端包里，任何人都能读到（见 `docs/security-model.md`）。它们防随手篡改、隔离租户，不防有决心的攻击者。
+种子**不是密码**：它们在前端包里，任何人都能读到（见 `docs/security-model.md`）。它们只是把不同种子对做的水印区分开，防不了被改过的客户端。
 
 ### 容量与载荷长度
 
@@ -35,12 +35,12 @@
 
 ## 文本水印
 
-支持（最常见场景）。与原版不同，**提取时不需要 `wm_shape`/`wm_size`**：信封里存了长度和 CRC，只需种子与强度。
+支持。与原版不同，**提取时不需要 `wm_shape`/`wm_size`**：信封里存了长度和 CRC，只需种子与强度。
 
 ```ts
-const marked = await embedBlob(file, wm, 'user-10086|session-7f3a');
+const marked = await embedBlob(file, wm, 'id-0000001|id-000000000');
 const result = await extractBlob(marked, wm);
-result.text;        // 'user-10086|session-7f3a'（string | undefined）
+result.text;        // 'id-0000001|id-000000000'（string | undefined）
 result.payload;     // 同样的字节
 result.confidence;  // 0…1，写进取证记录
 ```
@@ -64,13 +64,50 @@ const bits = unpackBitmap(got.payload, logo.width, logo.height); // 0/1
 
 尺寸约束：`ceil(w·h/8) ≤ maxPayloadLen(image)`，`bitmapCapacity(w,h)` 给像素预算。640×480 上为 2048 像素（45×45）。建议 16×16–24×24：45×45 会用 S256 类别，几乎没有重复余量，抗攻击能力显著下降。`bitmapToImageData(bits,w,h)` 可预览（1 = 黑）。
 
+## 整页水印
+
+图片水印标记的是一个文件。要给页面的每一张**截图**带上标记，就在视口上平铺一张 256×256 的瓦片。它只有 1–2 个灰阶深，在平坦浅色底上很难看出来；截图被裁切、缩小、JPEG 压缩之后，ID 仍然读得回来（`docs/robustness.md` 的 *Screen watermark* 一节）。
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const id = packScreenId('123456');                     // 4 字节：00 12 34 56
+const blob = await screenTileBlob(id, { blockSeed: 1234, payloadSeed: 5678 });
+const url = URL.createObjectURL(blob);
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', zIndex: String(Number.MAX_SAFE_INTEGER),
+  pointerEvents: 'none', mixBlendMode: 'multiply',
+  backgroundImage: `url("${url}")`, backgroundRepeat: 'repeat',
+  backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+// 更换 ID 时：overlay.remove(); URL.revokeObjectURL(url);
+```
+
+这段样式每一行都有用：
+
+| 规则 | 作用 |
+|---|---|
+| `mix-blend-mode: multiply` | 把瓦片**乘进**被捕获的像素（`页面 × 瓦片 / 255`）；半透明叠层只是盖住页面 |
+| `background-size: 256px` | 瓦片锚定 CSS 像素，任何屏上都是 `256 × DPR` 设备像素 |
+| `image-rendering: pixelated` | 浏览器缩放、高倍屏放大时不产生中间灰阶 |
+| `pointer-events: none`、`z-index` 最大 | 点击滚动不受影响；瓦片盖在页面最上层 |
+| 只用 PNG，不用 JPEG | 瓦片的台阶只有 1 级，有损压缩会把它抹糊 |
+
+载荷是**最多 4 字节的 ID**，不是文本：`packScreenId` 接受 1–8 位十进制数字、每字节打包两位（`'123456'` → `00 12 34 56`）；任意 1–4 字节的 `Uint8Array` 也行，字符串按 UTF-8 计。不足 4 字节右侧补 0，读出时恒返回 4 字节。要嵌文本请用图片水印。
+
+瓦片只跟载荷和种子有关：每个 ID 生成一次并缓存，像其他嵌入一样放到主线程之外做。读截图是 CLI 的事：[screen-extract](#screen-extract)。
+
 ## Rust API
 
 ```rust
 use veilmark_core::{Keys, Strength, Watermarker, max_payload_len, min_image_for_payload};
 
 let wm = Watermarker::new(Keys::new(1234, 5678), Strength::STANDARD)?;
-wm.embed_rgba_in_place(&mut rgba, w, h, b"user-10086")?;   // alpha 原样保留
+wm.embed_rgba_in_place(&mut rgba, w, h, b"id-0000001")?;   // alpha 原样保留
 let report = wm.extract_rgba(&rgba, w, h)?;
 println!("{} {} {} {}", report.class, report.ber_estimate, report.confidence, report.crc_ok);
 
@@ -91,12 +128,34 @@ let (mw, mh) = min_image_for_payload(18)?;         // 18 字节所需的最小�
 
 `ExtractReport`：`payload`、`class`、`ber_estimate`（解码前编码误码率）、`confidence`（平均裕度，1.0 = 完好）、`crc_ok`、`text()`、`payload_hex()`。正常读取 `crc_ok` 恒为 true；best-effort 读干净图或已毁图时为 false，**不要把它的 payload 当成检测结论**。
 
+整页水印另有两个入口：
+
+```rust
+use veilmark_core::{screen_tile_rgba, Keys, ScreenReader};
+
+let keys = Keys::new(1234, 5678);
+let tile = screen_tile_rgba(&[0x00, 0x12, 0x34, 0x56], keys)?;   // 256×256 RGBA8
+
+let reader = ScreenReader::new(keys);
+let report = reader.extract_rgba(&screenshot_rgba, w, h)?;        // 裁切、缩放均未知
+assert_eq!(report.payload_hex(), "00123456");
+```
+
+| 方法 | 说明 |
+|---|---|
+| `screen_tile_rgba(payload, keys)` | 生成平铺在视口上的瓦片；载荷为空或超过 4 字节时报 `PayloadInvalid` |
+| `ScreenReader::extract_rgba` / `extract_rgb` | 读裁切、缩放未知的截图；没有信封通过校验时 `NotDetected` |
+| `ScreenReader::extract_rgba_at` / `extract_rgb_at` | 已知瓦片周期（`256 × scale`）时用：不搜索，更快、也略更稳 |
+| `ScreenReader::probe_rgba` / `probe_rgb`（及 `_at`） | 未检出也不报错，返回带搜索诊断信息的 `ScreenProbe` |
+
+`ScreenReport`：`payload`（4 字节）、`tile_px`（读出时的瓦片周期，图像像素）、`origin`（截图左上角落在瓦片内的位置）、`pilot_z`（导频峰值 z 值：完好时远高于 8，受损时约 4）、`flat_coverage`（截图中平坦且够亮、可读的比例）、`ber_estimate`、`confidence`、`text()`、`payload_hex()`。`ScreenProbe` 多一个 `tried`：折过的每一个周期。
+
 ## CLI 参考
 
 ### embed
 
 ```console
-veilmark embed -i original.png -o marked.png --payload "user-10086|doc-908" \
+veilmark embed -i original.png -o marked.png --payload "id-0000001|id-0001" \
   --block-seed 1234 --payload-seed 5678 [--strength standard] [--jpeg-quality 95]
 ```
 
@@ -105,12 +164,42 @@ veilmark embed -i original.png -o marked.png --payload "user-10086|doc-908" \
 ### extract
 
 ```console
-veilmark extract -i leaked.png --block-seed 1234 --payload-seed 5678 [--hex] [--allow-miss] [--best-effort]
+veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678 [--hex] [--allow-miss] [--best-effort]
 ```
 
 stdout 输出载荷，stderr 输出 `class=… bytes=… ber=… confidence=… crc=…`。退出码：`0` 检测到、`3` 未检测到（`--allow-miss` 时为 0）、`2` 用法/IO 错误（缓冲、尺寸问题不会伪装成"没水印"）。
 
 `--best-effort`：即使 CRC 不通过也打印信号最强的类别，`crc=false` 并附警告。用于受损图排查；干净图同样会吐出字节，所以退出码仍是 `3`，**不能**把结果当作检测结论。
+
+### screen-tile
+
+```console
+veilmark screen-tile -o tile.png --payload hex:00123456 --block-seed 1234 --payload-seed 5678
+```
+
+生成平铺在视口上的 256×256 PNG（见上文*整页水印*）。输出必须是 `.png`；`--payload` 为 1–4 字节：打包好的 ID 用 `hex:`，或文本。
+
+### screen-extract
+
+```console
+veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678   [--tile-px 384] [--allow-miss] [--json]
+```
+
+从页面截图里读回 ID——截过区域、被缩小、JPEG 压缩过都行——以十六进制打印 4 个载荷字节：
+
+```console
+$ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
+00123456
+pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
+```
+
+第二行（stderr）是取证记录：`tile_px` 是读出时的瓦片周期，`flat` 是截图中平坦够亮、可读的比例，`folds` 是试过的周期数。
+
+- `--tile-px`：已知瓦片周期时传入（图像像素，`256 × scale`；1.5 倍屏上截取、之后没有缩放就是 `384`）。省掉搜索——截图被缩放过后搜索约需 9 秒。
+- 退出码同 `extract`（`0`、`3`、`2`），但 `--json` 时恒为 `0`。
+- `--json` 输出一个对象：`detected`，命中时有 `payload`、`origin`、`ber_estimate`；恒有 `confidence`、`pilot_z`、`tile_px`、`flat_coverage`、`folds`——没解出时它们说明搜了什么。
+
+限制：截图最大 4096×4096，瓦片周期须在 96–768 像素之间（瓦片按 CSS 尺寸的 0.375–3 倍显示）。
 
 ### attack
 
@@ -124,7 +213,7 @@ veilmark attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.
 ### recover
 
 ```console
-veilmark recover --original original.png -i leaked.png -o restored.png [--scale 0.5,2]
+veilmark recover --original original.png -i copy.png -o restored.png [--scale 0.5,2]
 ```
 
 输出 `x y w h scale score`，并写出原尺寸画布（攻击内容重采样回原位）。`score < 0.5` 表示估计不可靠（图上可能有原图没有的边距/白边）。
@@ -132,7 +221,7 @@ veilmark recover --original original.png -i leaked.png -o restored.png [--scale 
 ### robustness
 
 ```console
-veilmark robustness -i original.png --payload "user-10086|doc-908" [--compare-plain] [--no-recovery] [--json]
+veilmark robustness -i original.png --payload "id-0000001|id-0001" [--compare-plain] [--no-recovery] [--json]
 ```
 
 把载荷嵌进**原图**，跑完整矩阵（JPEG 90…20、缩放、亮度、椒盐、遮挡、旋转、裁剪补回、裁+缩放+还原）并打表。`--compare-plain` 额外嵌一份无抖动孪生图做 A/B——这就是死区实证。
@@ -162,6 +251,10 @@ veilmark gen -o original.png --size 640x480     # 合成测试页
 | `E_PAYLOAD: … exceeds the N-byte capacity` | 载荷超出该图容量 | 缩短载荷、放大图，或用 `inspect`/`minImageSize` |
 | `E_IMAGE_TOO_SMALL` | 图小于约 128×128 | 换更大的图 |
 | `E_STRENGTH` | `d1/d2` 非法（`d2 > d1`、非有限、≤0），或嵌入时步长低于 8/4 | 用预设 |
+| `E_PAYLOAD`（`screenTileRgba` / `screen-tile`） | 整页瓦片最多装 4 字节 | ID 控制在 4 字节以内（`packScreenId`、`hex:`），或改用图片水印嵌文本 |
+| `E_NOT_DETECTED`（`screen-extract`），`flat` < 0.2 | 截图里平坦浅色底太少 | 无可读信号：这类页面承载不了整页水印 |
+| `E_NOT_DETECTED`（`screen-extract`），`pilot_z` ≈ 4–5 | 水印在，但被破坏了（缩放 + JPEG） | 知道缩放比例就加 `--tile-px`；否则已超出包络（`docs/robustness.md`） |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE`（`screen-extract`） | `--tile-px` 不在 96–768，或截图超过 4096×4096 | 修正周期；先把截图缩小——读取器会找到新周期 |
 | PNG 能解、JPEG 20 不能 | 低于质量下限 | 导出 PNG，或提高强度 |
 | 裁剪/缩放后解不出 | 水印与位置绑定 | `veilmark recover --original …`（保留面积需 ≥ 约 60%） |
 | 浏览器 canvas 空白 / `SecurityError` | 跨域图无 CORS | `crossorigin="anonymous"` + 服务端 CORS 头 |

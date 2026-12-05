@@ -45,7 +45,7 @@ const wm = createVeilMark({
 `packBitmap(width, height, bits)` and pass the result.
 
 ```ts
-const marked = await embedBlob(file, wm, 'user-10086|doc-908', {
+const marked = await embedBlob(file, wm, 'id-0000001|id-0001', {
   type: 'image/png',            // PNG survives more than JPEG
 });
 download.href = URL.createObjectURL(marked);
@@ -104,7 +104,7 @@ import { createWorker, embedInWorker, extractInWorker, imageDataToRgba } from 'v
 
 const worker = createWorker();
 const rgba = await embedInWorker(worker, imageDataToRgba(imageData), width, height,
-                                 'user-10086', [1234, 5678], 'standard');
+                                 'id-0000001', [1234, 5678], 'standard');
 // The input buffer is transferred (detached) by default; pass { transfer: false } to keep it.
 const result = await extractInWorker(worker, rgba, width, height, [1234, 5678], 'standard');
 worker.terminate();
@@ -114,13 +114,47 @@ worker.terminate();
 `imageDataToRgba` (zero-copy view). In CJS/IIFE builds `import.meta.url` does
 not exist, so `createWorker({ inline: true })` needs an explicit `wasmUrl`.
 
+### Whole page: the screen watermark
+
+The image watermark marks a file. To mark the **page itself**, repeat one
+256×256 tile over the viewport. It is one to two grey levels deep — hard to
+see on flat, light backgrounds — and it is multiplied into the pixels, so a
+screenshot of the page carries the id, even after it is cropped, downscaled
+and JPEG-compressed.
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const id = packScreenId('123456');                       // 1..=8 digits → 4 bytes
+const blob = await screenTileBlob(id, { blockSeed: 1234, payloadSeed: 5678 });
+const url = URL.createObjectURL(blob);                   // keep it; revoke it with the overlay
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', zIndex: String(Number.MAX_SAFE_INTEGER),
+  pointerEvents: 'none', mixBlendMode: 'multiply',       // composes INTO the pixels
+  backgroundImage: `url("${url}")`, backgroundRepeat: 'repeat',
+  backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+```
+
+- Build the tile once per id and cache it; it is a pure function of the id
+  and the seeds. It takes a few ms, so a Worker is optional.
+- `packScreenId` throws a `RangeError` for anything but 1–8 decimal digits;
+  any `Uint8Array` of 1–4 bytes is accepted as well. Text does not fit.
+- To change the id: remove the overlay, revoke the URL, build the next tile.
+- Reading a screenshot back is a CLI step: [verification.md](verification.md).
+
 ## Choosing what to watermark
 
 | Surface | How | Notes |
 |---|---|---|
-| One image the user saves or exports | embed at export time | one full-image pass |
+| One image | embed before it is saved or shown | one full-image pass |
 | Every image on a page | intercept where `<img src>` is set | cost grows with area; batch in a Worker |
 | A whole page (text included) | rasterise first, then `embedCanvas` | loses text selection, SEO, accessibility |
+| Every **screenshot** of the page | repeat the screen tile as an overlay | a 4-byte id; reads on flat, light background only; nothing on the main thread |
 
 Prefer embedding **when the file is produced**, not by replacing the live DOM.
 
@@ -133,7 +167,7 @@ Failures are `Error` objects. `getErrorCode(err)` returns a stable code.
 | `E_NOT_DETECTED` | no valid watermark | verification UI: "no watermark found" — not a crash |
 | `E_IMAGE_TOO_SMALL` | image below the smallest payload | skip it, or use a bigger image |
 | `E_IMAGE_TOO_LARGE` | more than 2²⁶ pixels | downscale first |
-| `E_PAYLOAD` | empty, too long for this image, or bad bitmap | shorten it / shrink the bitmap |
+| `E_PAYLOAD` | empty, too long for this image, bad bitmap — or more than 4 bytes for the screen tile | shorten it / shrink the bitmap / `packScreenId` |
 | `E_STRENGTH` | invalid steps, or embedding with steps below 8/4 | use a preset |
 | `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` | wrong buffer length / zero dimensions | fix the call |
 

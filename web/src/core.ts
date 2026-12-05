@@ -15,6 +15,7 @@ import {
   maxPayloadLen,
   minImageSize,
   presetSteps,
+  screenTileRgba as wasmScreenTile,
   version,
 } from '../pkg/veilmark_wasm.js';
 import { ensureReady, isReady } from './ready';
@@ -177,6 +178,101 @@ export function extractRgba(wm: VeilMark, rgba: Uint8Array, width: number, heigh
   assertDimensions(width, height, 'extractRgba');
   assertBufferLength(rgba, width, height, 'extractRgba');
   return wm.extractRgba(rgba, width, height);
+}
+
+// ---------------------------------------------------------------------------
+// Screen watermark (the whole page)
+// ---------------------------------------------------------------------------
+//
+// `VeilMark` hides a payload in one image. The screen tile hides one in a
+// *page*: a web page repeats the tile over the whole viewport
+//
+//   .overlay {
+//     position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;
+//     background-image: url(blobUrlOf(screenTileBlob(...))); background-size: 256px 256px;
+//     mix-blend-mode: multiply; image-rendering: pixelated;
+//   }
+//
+// and every screenshot of the page carries the payload: four bytes, an id
+// (`packScreenId` packs up to eight decimal digits, two per byte). The tile
+// is one luma level deep (two in its tinted cells): hard to see on flat,
+// light backgrounds, and carrying no signal anywhere else. Screenshots are
+// read back with the CLI (`veilmark screen-extract`), with the same seeds.
+//
+// `mix-blend-mode: multiply` is what puts the tile *into* the captured
+// pixels (page × tile / 255); a translucent overlay would only cover them,
+// and the reader measures the page itself.
+
+/** Side of the screen tile, in CSS pixels. */
+export const SCREEN_TILE_PX = 256;
+/** Largest payload the screen tile carries, in bytes. */
+export const SCREEN_MAX_PAYLOAD = 4;
+
+export interface ScreenTileOptions {
+  /** Seed for the chip layout: which chips are pilots, their pattern, the inversions (`u32`). */
+  blockSeed: number;
+  /** Seed for the tinted cells and the coded-bit permutation (`u32`). */
+  payloadSeed: number;
+}
+
+/**
+ * Packs a decimal id for the screen tile: two digits per byte, zero-padded
+ * on the left (`'123456'` → `[0x00, 0x12, 0x34, 0x56]`).
+ * `veilmark screen-extract` prints these bytes as hex (`00123456`), so the
+ * id is read off its end; leading zeros of an id are kept.
+ *
+ * @throws `RangeError` for anything but 1..=8 decimal digits.
+ */
+export function packScreenId(id: string): Uint8Array {
+  if (!/^[0-9]{1,8}$/.test(id)) {
+    throw new RangeError(`veilmark: the screen id must be 1..=8 decimal digits, got ${JSON.stringify(id)}`);
+  }
+  const digits = id.padStart(2 * SCREEN_MAX_PAYLOAD, '0');
+  const bytes = new Uint8Array(SCREEN_MAX_PAYLOAD);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = (Number(digits[2 * i]) << 4) | Number(digits[2 * i + 1]); // one digit per nibble
+  }
+  return bytes;
+}
+
+/**
+ * Renders the screen watermark tile: an opaque, grey 256×256 RGBA8 buffer
+ * (256 × 256 × 4 bytes) carrying `payload` (1..=4 bytes — an id, see
+ * `packScreenId`; shorter payloads are padded with zero bytes to four).
+ * Render it once per payload and cache it — it is a pure function of the
+ * payload and the seeds.
+ *
+ * @throws `E_PAYLOAD` for an empty payload or more than 4 bytes; `RangeError` for non-integer seeds.
+ */
+export function screenTileRgba(payload: Payload, options: ScreenTileOptions): Uint8Array {
+  ensureReady('screenTileRgba');
+  assertSeed(options.blockSeed, 'blockSeed');
+  assertSeed(options.payloadSeed, 'payloadSeed');
+  const bytes = toPayloadBytes(payload);
+  if (bytes.length === 0 || bytes.length > SCREEN_MAX_PAYLOAD) {
+    throw new Error(
+      `E_PAYLOAD: the screen tile carries 1..=${SCREEN_MAX_PAYLOAD} bytes, got ${bytes.length}` +
+        (bytes.length === 0 ? '' : ' (an id fits; longer payloads need the image watermark)'),
+    );
+  }
+  return wasmScreenTile(bytes, options.blockSeed, options.payloadSeed);
+}
+
+/** The screen tile as an `ImageData` (for a canvas, or `putImageData`). */
+export function screenTileImageData(payload: Payload, options: ScreenTileOptions): ImageData {
+  return rgbaToImageData(screenTileRgba(payload, options), SCREEN_TILE_PX, SCREEN_TILE_PX);
+}
+
+/**
+ * Browser: the screen tile as a lossless PNG `Blob` — what a CSS
+ * `background-image` needs (`URL.createObjectURL(blob)`; revoke the URL when
+ * the overlay goes away).
+ */
+export async function screenTileBlob(payload: Payload, options: ScreenTileOptions): Promise<Blob> {
+  assertCanvasApi('screenTileBlob');
+  const canvas = createCanvas(SCREEN_TILE_PX, SCREEN_TILE_PX);
+  get2dContext(canvas).putImageData(screenTileImageData(payload, options), 0, 0);
+  return encodeCanvas(canvas, 'image/png', undefined);
 }
 
 // ---------------------------------------------------------------------------

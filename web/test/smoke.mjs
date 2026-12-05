@@ -69,7 +69,7 @@ function makeImage(width, height) {
 
 const W = 320;
 const H = 240;
-const TEXT = 'user-10086';
+const TEXT = 'id-0000001';
 const SEEDS = [1234, 5678];
 
 // ---------------------------------------------------------------------------
@@ -440,6 +440,65 @@ server.close();
   const got = extractRgba(engine, marked, 320, 240);
   const logoBack = unpackBitmap(got.payload, lw, lh);
   check('bitmap: logo roundtrip through the image', logoBack.every((v, i) => v === logo[i]));
+}
+
+// --- screen watermark tile (the whole page) -------------------------------
+{
+  const seeds = { blockSeed: SEEDS[0], payloadSeed: SEEDS[1] };
+  const id = cjs.packScreenId('123456');
+  equal('packScreenId: two digits per byte, zero-padded on the left', Array.from(id), [0x00, 0x12, 0x34, 0x56]);
+  equal('packScreenId: eight digits fill every byte', Array.from(cjs.packScreenId('12345678')), [0x12, 0x34, 0x56, 0x78]);
+  equal('packScreenId: keeps the leading zeros of an id', Array.from(cjs.packScreenId('001234')), [0x00, 0x00, 0x12, 0x34]);
+  await assertRejects('packScreenId: nine digits -> RangeError', () => cjs.packScreenId('123456789'), /1\.\.=8 decimal digits, got "123456789"/);
+  await assertRejects('packScreenId: letters -> RangeError', () => cjs.packScreenId('a1'), /1\.\.=8 decimal digits/);
+  await assertRejects('packScreenId: empty -> RangeError', () => cjs.packScreenId(''), /1\.\.=8 decimal digits/);
+
+  const tile = cjs.screenTileRgba(id, seeds);
+  equal('screenTileRgba: 256×256 RGBA', tile.length, 256 * 256 * 4);
+  const levels = new Set();
+  let wellFormed = true;
+  for (let i = 0; i < tile.length; i += 4) {
+    levels.add(tile[i]);
+    if (tile[i] !== tile[i + 1] || tile[i] !== tile[i + 2] || tile[i + 3] !== 255) wellFormed = false;
+  }
+  check('screenTileRgba: opaque and grey', wellFormed);
+  equal('screenTileRgba: only the levels 253, 254, 255', [...levels].sort(), [253, 254, 255]);
+  equal('SCREEN_TILE_PX / SCREEN_MAX_PAYLOAD', [cjs.SCREEN_TILE_PX, cjs.SCREEN_MAX_PAYLOAD], [256, 4]);
+  equal(
+    'screenTileRgba: deterministic',
+    Buffer.compare(Buffer.from(cjs.screenTileRgba(id, seeds)), Buffer.from(tile)),
+    0,
+  );
+  equal(
+    'screenTileRgba: bytes === string payload',
+    Buffer.compare(Buffer.from(cjs.screenTileRgba(new TextEncoder().encode('1234'), seeds)), Buffer.from(cjs.screenTileRgba('1234', seeds))),
+    0,
+  );
+  equal(
+    'screenTileRgba: a short payload is padded with zero bytes',
+    Buffer.compare(
+      Buffer.from(cjs.screenTileRgba(new Uint8Array([0x12, 0x34, 0x56]), seeds)),
+      Buffer.from(cjs.screenTileRgba(new Uint8Array([0x12, 0x34, 0x56, 0]), seeds)),
+    ),
+    0,
+  );
+  check(
+    'screenTileRgba: payload and seeds change the tile',
+    Buffer.compare(Buffer.from(tile), Buffer.from(cjs.screenTileRgba(cjs.packScreenId('123457'), seeds))) !== 0 &&
+      Buffer.compare(Buffer.from(tile), Buffer.from(cjs.screenTileRgba(id, { blockSeed: 1, payloadSeed: 1 }))) !== 0,
+  );
+  await assertRejects('screenTileRgba: 5 bytes -> E_PAYLOAD', () => cjs.screenTileRgba('12345', seeds), /^E_PAYLOAD: the screen tile carries 1\.\.=4 bytes, got 5/);
+  await assertRejects('screenTileRgba: empty -> E_PAYLOAD', () => cjs.screenTileRgba('', seeds), /^E_PAYLOAD: the screen tile carries 1\.\.=4 bytes, got 0/);
+  await assertRejects('screenTileRgba: bad seed -> RangeError', () => cjs.screenTileRgba('x', { blockSeed: 1.5, payloadSeed: 1 }), /blockSeed must be an integer/);
+  await assertRejects('screenTileBlob outside a browser -> clear error', () => cjs.screenTileBlob(id, seeds), /needs a browser canvas/);
+  equal(
+    'IIFE screenTileRgba matches the CJS build',
+    Buffer.compare(Buffer.from(VeilMark.screenTileRgba(VeilMark.packScreenId('123456'), seeds)), Buffer.from(tile)),
+    0,
+  );
+  for (const key of ['packScreenId', 'screenTileRgba', 'screenTileImageData', 'screenTileBlob']) {
+    check(`IIFE exposes ${key}`, typeof VeilMark[key] === 'function');
+  }
 }
 
 // Summary last: every assertion above must be able to fail the run.

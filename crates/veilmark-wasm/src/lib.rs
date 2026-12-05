@@ -10,8 +10,12 @@
 //! await init();
 //! const wm = new VeilMark(blockSeed, payloadSeed);
 //! const out = wm.embedRgba(imageData.data, imageData.width, imageData.height,
-//!                          new TextEncoder().encode('user-10086'));
+//!                          new TextEncoder().encode('id-0000001'));
 //! ```
+//!
+//! For the *screen* watermark — an id hidden in a whole page rather than in
+//! one image — the page repeats [`screenTileRgba`](crate::screenTileRgba) over
+//! the viewport; screenshots are read back with the CLI.
 //!
 //! Errors surface as `Error` objects whose message starts with a stable
 //! code (`E_NOT_DETECTED`, `E_IMAGE_TOO_SMALL`, …) followed by a colon and
@@ -294,6 +298,28 @@ pub fn preset_steps(name: &str) -> Vec<f64> {
 #[must_use]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
+}
+
+/// Renders the *screen* watermark tile: an opaque, grey 256×256 RGBA8 image
+/// that a web page repeats over its whole viewport (`background-size:
+/// 256px`, `mix-blend-mode: multiply`) to mark every screenshot of the
+/// page. `payload` is 1..=4 bytes — an id, zero-padded to four when it
+/// is shorter; `block_seed` and `payload_seed` are the keys it is read
+/// back with.
+///
+/// Reading a screenshot back is CLI tooling (`veilmark screen-extract`): the
+/// reader searches hundreds of tile periods, which would multiply the size
+/// of this module.
+///
+/// # Errors
+/// `E_PAYLOAD` for an empty payload or more than 4 bytes.
+#[wasm_bindgen(js_name = screenTileRgba)]
+pub fn screen_tile_rgba(
+    payload: &[u8],
+    block_seed: u32,
+    payload_seed: u32,
+) -> Result<Vec<u8>, JsError> {
+    veilmark_core::screen_tile_rgba(payload, Keys::new(block_seed, payload_seed)).map_err(js_err)
 }
 
 /// Installs the panic hook once so traps carry a message in the console.

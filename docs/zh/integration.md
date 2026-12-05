@@ -11,7 +11,7 @@ VeilMark 可接进任何 Web 技术栈：打包器用 ESM，Node 用 CJS，传�
 | IIFE | `dist/veilmark.iife.js` | `<script>` 标签、jQuery 时代页面、`file://`、CDN | **内联 base64**，零请求 |
 | Worker | `dist/worker.mjs` | 主线程之外嵌入 | URL 形态用 `fetch`；Blob 形态内联 |
 
-体积（gzip）：wasm 56.8 KB · `index.mjs` 8.4 KB · worker 4.0 KB · IIFE（含内联 wasm）80.0 KB。
+体积（gzip）：wasm 59.0 KB · `index.mjs` 8.8 KB · worker 4.0 KB · IIFE（含内联 wasm）82.4 KB。
 
 ## 四步接入
 
@@ -20,8 +20,8 @@ import { init, createVeilMark, embedBlob } from 'veilmark';
 
 await init();                                                   // 1. 一次
 const wm = createVeilMark({ blockSeed: 1234, payloadSeed: 5678 }); // 2. 引擎
-const marked = await embedBlob(file, wm, 'user-10086|s-7f3a');   // 3. 嵌入
-// 4. 载荷 ↔ 用户的映射保存在服务端
+const marked = await embedBlob(file, wm, 'id-0000001|id-0001'); // 3. 嵌入
+// 4. 每个载荷代表什么，记录保存在服务端
 ```
 
 `init()` 幂等，并发调用共享同一个 promise，失败可重试。IIFE 在加载时自动完成初始化。
@@ -30,7 +30,7 @@ const marked = await embedBlob(file, wm, 'user-10086|s-7f3a');   // 3. 嵌入
 
 | 名称 | 必填 | 说明 |
 |---|---|---|
-| `blockSeed`、`payloadSeed` | 是 | `[0, 2³²−1]` 的整数。按租户/发布批次轮换，映射存服务端。**不是密钥**（见 `docs/security-model.md`） |
+| `blockSeed`、`payloadSeed` | 是 | `[0, 2³²−1]` 的整数。换种子时记下用过哪一对，对应关系存服务端。**不是密钥**（见 `docs/security-model.md`） |
 | `strength` | 否 | `'light'`、`'standard'`（默认）、`'strong'`，或 `{d1, d2}`。越大越抗压、越可见；两端必须一致 |
 | payload | 是 | 字符串（UTF-8，≤256 **字节**）或 `Uint8Array`；图像水印传 `packBitmap(...)` 的结果 |
 
@@ -56,7 +56,7 @@ const imageData = await embedImage(imgElement, wm, payload);
 // 画到 canvas 或新建 ImageData 预览
 ```
 
-### Canvas / 图表 / 报表导出（就地）
+### Canvas（就地）
 
 ```ts
 embedCanvas(canvas, wm, payload);      // 读像素 → 嵌入 → 写回
@@ -146,7 +146,7 @@ export function useVeilMark(blockSeed: number, payloadSeed: number) {
 <script>
   document.getElementById('photo').addEventListener('load', async (e) => {
     const wm = VeilMark.createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
-    const imageData = await VeilMark.embedImage(e.target, wm, 'user-10086');
+    const imageData = await VeilMark.embedImage(e.target, wm, 'id-0000001');
     document.querySelector('canvas').getContext('2d').putImageData(imageData, 0, 0);
   });
 </script>
@@ -154,15 +154,47 @@ export function useVeilMark(blockSeed: number, payloadSeed: number) {
 
 IIFE 只需要 `atob` 与 WebAssembly；因为不发起请求，`file://` 也能用。
 
+### 整页水印 (screen watermark)
+
+这不是一次嵌入调用。把一张 256×256 的瓦片用固定定位的覆盖层平铺在整个视口上（乘进页面像素），
+页面的每一张截图就都带着一个 4 字节的 ID。每个 ID 一张：
+
+```ts
+import { init, packScreenId, screenTileBlob } from 'veilmark';
+
+await init();
+const blob = await screenTileBlob(packScreenId('123456'), { blockSeed: 1234, payloadSeed: 5678 });
+
+const overlay = document.createElement('div');
+Object.assign(overlay.style, {
+  position: 'fixed', inset: '0', pointerEvents: 'none',
+  zIndex: String(Number.MAX_SAFE_INTEGER),
+  mixBlendMode: 'multiply',                          // 乘进页面像素，不是盖一层灰色
+  backgroundImage: `url("${URL.createObjectURL(blob)}")`,
+  backgroundRepeat: 'repeat', backgroundSize: '256px 256px', imageRendering: 'pixelated',
+});
+document.body.append(overlay);
+```
+
+- 之后不再有任何计算：覆盖层是一个合成元素，浏览器不会跟着页面重绘它。
+- `packScreenId` 接受 1–8 位十进制数字，两位一字节；直接给 1–4 字节的 `Uint8Array` 也行。
+  超过 4 字节报 `E_PAYLOAD`，文本装不下。
+- 瓦片只有 1–2 个灰阶深，只在页面平坦、够亮的地方承载信号；没有这种底色的页面读不出东西。
+- 读截图：`veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …`。`veilmark screen-tile`
+  生成同一张瓦片的 PNG 文件。
+- 格式在 `docs/format.md`（第二部分），取舍在 `docs/adr/0004-screen-watermark.md`，
+  能扛什么在 `docs/user/limits.md`。
+
 ## 嵌到哪里
 
-| 场景 | 调用 | 成本 |
+| 位置 | 调用 | 成本 |
 |---|---|---|
-| 单张图片/导出物 | `embedImage` / `embedCanvas` / `embedBlob` | 一次全图处理（1080p 约 150 ms） |
-| 页面所有图片（"全局水印"策略） | 在你自己的数据层拦截（设置 `<img src>` 之前嵌入） | 随面积线性增长，批量放 Worker |
+| 单张图片 | `embedImage` / `embedCanvas` / `embedBlob` | 一次全图处理（1080p 约 150 ms） |
+| 页面所有图片 | 在你自己的数据层拦截（设置 `<img src>` 之前嵌入） | 随面积线性增长，批量放 Worker |
+| 页面的每一张**截图** | 把整页瓦片平铺成覆盖层（`screenTileBlob`） | 每个 ID 一张小图，之后零开销 |
 | 整页栅格化（覆盖正文） | 先用 html2canvas/snapdom 栅格化，再 `embedCanvas` | 失去文本选择、SEO、可访问性 |
 
-优先在**导出/预览时**嵌入，而不是替换实时 DOM。
+优先在**图片导出或准备预览时**嵌入，而不是替换实时 DOM。
 
 ## 错误处理
 
@@ -172,7 +204,7 @@ IIFE 只需要 `atob` 与 WebAssembly；因为不发起请求，`file://` 也能
 |---|---|---|
 | `E_NOT_DETECTED` | 无有效水印（干净图、种子/强度不对、已毁） | 校验界面显示"未找到水印"，不是异常 |
 | `E_IMAGE_TOO_SMALL` | 图小于最小类别 | 换更大的图，或视为"无需保护" |
-| `E_PAYLOAD` | 空、超出该图容量、位图非法 | 缩短载荷 / 换更小的位图 |
+| `E_PAYLOAD` | 空、超出该图容量、位图非法、整页瓦片超过 4 字节 | 缩短载荷 / 换更小的位图 / `packScreenId` |
 | `E_STRENGTH` | `d1/d2` 非法 | 用预设 |
 | `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | 调用参数错误 | 修调用点 |
 | 其他 | 缺陷 | 带浏览器版本与图片尺寸反馈 |
@@ -198,6 +230,10 @@ console.log(result.payloadHex, result.text);
 
 离线权威方式：保存文件后
 `veilmark extract -i marked.png --block-seed … --payload-seed …`（几何攻击先用 `veilmark recover` 还原，或 `veilmark attack --original` 一步完成）。浏览器与 CLI 读同一格式；CLI 额外提供还原与鲁棒矩阵。
+
+平铺了整页瓦片的页面，其**截图**用
+`veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …` 读取，
+输出 4 字节的十六进制。
 
 ## 与原版 Python 的差异
 
