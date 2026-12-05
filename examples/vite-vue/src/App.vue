@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { useVeilMark } from './composables/useVeilMark';
 
-const payload = ref('user-10086');
+const payload = ref('id-0000001');
 const strength = ref<'light' | 'standard' | 'strong'>('standard');
 const file = ref<File | null>(null);
 const originalUrl = ref('');

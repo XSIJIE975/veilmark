@@ -30,8 +30,14 @@ import {
   isReady,
   maxPayloadLen,
   minImageSize,
+  packScreenId,
   presetSteps,
   rgbaToImageData,
+  SCREEN_MAX_PAYLOAD,
+  SCREEN_TILE_PX,
+  screenTileBlob,
+  screenTileImageData,
+  screenTileRgba,
   toPayloadBytes,
   version,
   type CreateVeilMarkOptions,
@@ -39,6 +45,7 @@ import {
   type ErrorCode,
   type InitOptions,
   type Payload,
+  type ScreenTileOptions,
   type Seeds,
   type StrengthSpec,
   type WorkerExtracted,
@@ -108,7 +115,16 @@ async function consumer(): Promise<void> {
   const ver: string = version();
   const encoded: Uint8Array = toPayloadBytes('abc');
 
-  void [sameKeys, out, t, hex, ber, conf, cls, pay, ex2, promiseImage, ex3, blob, blobUrl, ex4, ex5, back, worker2, fromWorker, workerText, req, code, ready, cap, maxLen, minSize, steps, ver, encoded];
+  const tileOptions: ScreenTileOptions = { blockSeed: 1, payloadSeed: 2 };
+  const id: Uint8Array = packScreenId('123456');
+  const tile: Uint8Array = screenTileRgba(id, tileOptions);
+  const tileImage: ImageData = screenTileImageData(new Uint8Array([0xff, 0x80]), tileOptions);
+  const tileBlob: Promise<Blob> = screenTileBlob('1234', tileOptions);
+  const tileSide: number = SCREEN_TILE_PX;
+  const tileMax: number = SCREEN_MAX_PAYLOAD;
+  if (tile.length !== tileSide * tileSide * 4 || tileMax !== 4) throw new Error('unreachable');
+
+  void [sameKeys, out, t, hex, ber, conf, cls, pay, id, ex2, promiseImage, ex3, blob, blobUrl, ex4, ex5, back, worker2, fromWorker, workerText, req, code, ready, cap, maxLen, minSize, steps, ver, encoded, tileImage, tileBlob];
 
   // @ts-expect-error strength must be a known preset or { d1, d2 }
   createVeilMark({ blockSeed: 1, payloadSeed: 2, strength: 'extreme' });
@@ -116,6 +132,10 @@ async function consumer(): Promise<void> {
   createVeilMark({ blockSeed: 1 });
   // @ts-expect-error payload must be bytes or string
   embedRgba(wm, bytes, 320, 240, 42);
+  // @ts-expect-error the screen tile takes an options object
+  screenTileRgba('1234', 1, 2);
+  // @ts-expect-error a screen id is a string of digits
+  packScreenId(123456);
   // @ts-expect-error init() takes an options object
   init('https://cdn.example/x.wasm');
   // @ts-expect-error op must be embed | extract

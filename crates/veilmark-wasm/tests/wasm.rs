@@ -3,13 +3,38 @@
 
 #![forbid(unsafe_code)]
 
-use veilmark_wasm::{capacity, max_payload_len, min_image_size, preset_steps, version, VeilMark};
+use veilmark_wasm::{
+    capacity, max_payload_len, min_image_size, preset_steps, screen_tile_rgba, version, VeilMark,
+};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 fn synth(w: u32, h: u32) -> Vec<u8> {
     (0..(w * h * 4) as usize)
         .map(|i| ((i * 7919) % 251) as u8)
         .collect()
+}
+
+#[wasm_bindgen_test]
+fn renders_the_screen_tile_in_wasm() {
+    let tile = screen_tile_rgba(b"1234", 1234, 5678).unwrap();
+    assert_eq!(tile.len(), 256 * 256 * 4);
+    // Opaque, grey, and only ever 255, 254 or 253 (one level per dark chip,
+    // one more inside a tinted cell).
+    assert!(tile
+        .chunks_exact(4)
+        .all(|px| px[0] == px[1] && px[1] == px[2] && px[3] == 255));
+    assert!(tile.iter().all(|&v| v >= 253));
+    assert!(tile.chunks_exact(4).any(|px| px[0] == 255));
+    assert!(tile.chunks_exact(4).any(|px| px[0] == 254));
+    // The keys and the payload both change it.
+    assert_eq!(tile, screen_tile_rgba(b"1234", 1234, 5678).unwrap());
+    assert_ne!(tile, screen_tile_rgba(b"1235", 1234, 5678).unwrap());
+    assert_ne!(tile, screen_tile_rgba(b"1234", 1234, 5679).unwrap());
+    assert_ne!(tile, screen_tile_rgba(b"1234", 1235, 5678).unwrap());
+    // An id is at most four bytes.
+    assert!(screen_tile_rgba(b"", 1, 1).is_err());
+    assert!(screen_tile_rgba(&[0u8; 5], 1, 1).is_err());
+    assert!(screen_tile_rgba(b"123456", 1, 1).is_err());
 }
 
 #[wasm_bindgen_test]
