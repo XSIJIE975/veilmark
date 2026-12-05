@@ -1,6 +1,6 @@
 {
   "name": "veilmark",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Blind image watermarking for the browser and Node (WebAssembly). Embed up to 256 bytes into RGBA pixels; extract with the same keys.",
   "type": "module",
   "license": "MIT",
