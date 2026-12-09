@@ -1,6 +1,6 @@
 {
   "name": "veilmark-workspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Release tooling for the VeilMark workspace (Rust crates + npm package)",
   "repository": {
