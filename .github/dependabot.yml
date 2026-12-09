@@ -15,6 +15,12 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+    ignore:
+      # The ref of dtolnay/rust-toolchain is a Rust version, not an action
+      # version. Bumping it would build with a different toolchain than
+      # rust-toolchain.toml pins, and would move the MSRV job off the minimum
+      # it is there to test.
+      - dependency-name: "dtolnay/rust-toolchain"
   - package-ecosystem: npm
     directories:
       - "/"
