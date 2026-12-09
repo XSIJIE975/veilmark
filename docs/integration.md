@@ -13,8 +13,8 @@ a server, and no network call after the wasm has loaded.
 | IIFE | `dist/veilmark.iife.js` | `<script>` tags, jQuery-era pages, `file://`, CDNs | **inline base64**, no request |
 | Worker | `dist/worker.mjs` | off-main-thread embedding | `fetch` (URL form) or inline (Blob form) |
 
-Sizes (gzip): wasm 59.0 KB · `index.mjs` 8.8 KB · worker 4.0 KB · IIFE with
-inline wasm 82.4 KB.
+Sizes (gzip, approximate): wasm ≈ 78.3 KB · `index.mjs` ≈ 10.1 KB · worker ≈ 4.2 KB · IIFE
+with inline wasm ≈ 111.4 KB.
 
 ## The four steps
 
@@ -204,8 +204,22 @@ document.body.append(overlay);
 - The tile is one to two grey levels deep and reads only where the page is
   flat and light. A page without such background carries nothing to read.
 - Read a screenshot back with `veilmark screen-extract -i shot.jpg
-  --block-seed … --payload-seed …`. `veilmark screen-tile` writes the same
-  tile as a PNG file.
+  --block-seed … --payload-seed …`, or in the browser with `screenProbeBlob`
+  (the same reader; a miss is not an error):
+
+  ```ts
+  import { screenProbeBlob } from 'veilmark';
+
+  const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+  if (read.detected) console.log(read.payloadHex, read.tilePx, read.pilotZ);
+  else console.log('no watermark', read.flatCoverage, read.tried);
+  ```
+
+  Pass `tilePx: 256 × scale` when the scale is known. Put the call in a Web
+  Worker: the wasm read is synchronous, and a resized screenshot — or any miss
+  with an unknown period — can take tens of seconds (≈ 400 folds). Cancel by
+  terminating the worker. See `docs/adr/0005-screen-reader-in-wasm.md` for the
+  measurements.
 - The format is in `docs/format.md` (Part II), the reasoning in
   `docs/adr/0004-screen-watermark.md`, what survives in `docs/user/limits.md`.
 
@@ -233,7 +247,8 @@ All failures are `Error` objects whose message starts with a stable code.
 | `E_IMAGE_TOO_SMALL` | Image below the smallest class | Choose a bigger image or accept no watermark |
 | `E_PAYLOAD` | Empty, too large for this image, invalid bitmap, or more than 4 bytes for the screen tile | Shorten the payload / pack a smaller bitmap / `packScreenId` |
 | `E_STRENGTH` | Invalid `d1`/`d2` | Use a preset |
-| `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | Bad call (wrong buffer size, zero dims, > 2²⁶ px) | Fix the call site |
+| `E_TILE_PERIOD` | `tilePx` outside 96..=768 (`256 × scale`) | Pass the right period or omit it to search |
+| `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | Bad call (wrong buffer size, zero dims, > 2²⁶ px for an image, > 2²⁴ px for a screenshot) | Fix the call site |
 | anything else | A bug | Report with the browser version and input size |
 
 Embedding can be skipped for images that are too small — treat `E_IMAGE_TOO_SMALL`
@@ -271,7 +286,9 @@ robustness matrix.
 
 A **screenshot** of a page that repeats the screen tile is read with
 `veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …`, which
-prints the four bytes as hex.
+prints the four bytes as hex — or in the browser with `screenProbeBlob` /
+`screenProbeRgba` (the same reader; a miss returns `detected = false` with
+diagnostics instead of throwing).
 
 ## Comparing with the Python original
 

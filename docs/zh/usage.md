@@ -1,6 +1,6 @@
 # 使用文档
 
-两侧：**嵌入**（浏览器，wasm）与**读取**（CLI，取证）。Rust API 两边都能驱动。
+两侧：**嵌入**（浏览器，wasm）与**读取**（CLI 做取证；页面截图也可以在浏览器里读）。Rust API 两边都能驱动。
 
 ## 参数
 
@@ -99,7 +99,40 @@ document.body.append(overlay);
 
 载荷是**最多 4 字节的 ID**，不是文本：`packScreenId` 接受 1–8 位十进制数字、每字节打包两位（`'123456'` → `00 12 34 56`）；任意 1–4 字节的 `Uint8Array` 也行，字符串按 UTF-8 计。不足 4 字节右侧补 0，读出时恒返回 4 字节。要嵌文本请用图片水印。
 
-瓦片只跟载荷和种子有关：每个 ID 生成一次并缓存，像其他嵌入一样放到主线程之外做。读截图是 CLI 的事：[screen-extract](#screen-extract)。
+瓦片只跟载荷和种子有关：每个 ID 生成一次并缓存，像其他嵌入一样放到主线程之外做。
+
+### 在浏览器里读截图
+
+0.3.0 起，与 CLI 相同的读取器已导出到 web 包：`screenProbeRgba` 读原始
+RGBA，`screenProbeBlob` 读 PNG/JPEG/WebP `Blob`，另有 `screenProbeCanvas` /
+`screenProbeImage` / `screenProbeUrl` 包装。**未命中不是错误**——`detected`
+为 `false`，诊断字段说明搜过什么。
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+if (read.detected) {
+  read.payloadHex;   // '00123456'，原样展示，不要在这里解释含义
+  read.text;         // 同一组字节按 UTF-8 解码，或 null
+  read.tilePx;       // 读出的瓦片周期（图像像素）：256、384、512 …
+  read.pilotZ;       // 完好 > 8，受损约 4
+  read.origin;       // 截图左上角落在瓦片内的 [x, y]
+  read.berEstimate;  // 硬判决误码率（0 = 完好）
+} else {
+  read.flatCoverage; // 截图中有多少平坦浅色区域可读
+  read.pilotZ;       // 没有锁定 = 无水印 / 种子错 / 已毁
+  read.tried;        // 折过的每一个周期，按尝试顺序
+}
+```
+
+- 知道缩放比例时传 `tilePx: 256 × scale`（1.5× 为 384，2× 为 512）：跳过搜索，更快也更稳。
+- 周期未知时，先试 7 个设备像素比（256、320、384、448、512、640、768），所以未缩放的截图几乎和已知周期一样快。截图若被**缩放**过，周期不是原生值，会跑全量搜索：Chrome 实测 1536×864–1920×1080 需要 15–27 s，而已知周期只要 1–2 s。周期未知的**任何未命中**也都会跑全量搜索（与截图大小无关；Node 下 1024×768 约 10 s）。
+- wasm 调用是同步的，内部无法中断。大截图请放进 Web Worker（每张回报进度），取消 = 终止 Worker。Chrome 下 1080p 已知周期约 1.5 s，3840×2160 约 6 s。
+- 限制：`SCREEN_MAX_PIXELS = 2²⁴`（约 4096²）；3840×2160 的页面按 1.5× 或 2× 截图就已超限，必须先缩小。瓦片周期 96–768 px。内存约 `1.4 MB + 19.5 字节/截图像素`，另加 RGBA 缓冲（3840×2160 的 wasm 内存约 162 MB，5120×2880 约 285 MB）。
+- `screenExtractRgba` / `screenExtractBlob` 是抛错版：未命中抛 `E_NOT_DETECTED`，与图片水印的 `extractRgba` 一致。
+
+实测数字与体积代价见 `docs/adr/0005-screen-reader-in-wasm.md`。
 
 ## Rust API
 
@@ -253,8 +286,8 @@ veilmark gen -o original.png --size 640x480     # 合成测试页
 | `E_STRENGTH` | `d1/d2` 非法（`d2 > d1`、非有限、≤0），或嵌入时步长低于 8/4 | 用预设 |
 | `E_PAYLOAD`（`screenTileRgba` / `screen-tile`） | 整页瓦片最多装 4 字节 | ID 控制在 4 字节以内（`packScreenId`、`hex:`），或改用图片水印嵌文本 |
 | `E_NOT_DETECTED`（`screen-extract`），`flat` < 0.2 | 截图里平坦浅色底太少 | 无可读信号：这类页面承载不了整页水印 |
-| `E_NOT_DETECTED`（`screen-extract`），`pilot_z` ≈ 4–5 | 水印在，但被破坏了（缩放 + JPEG） | 知道缩放比例就加 `--tile-px`；否则已超出包络（`docs/robustness.md`） |
-| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE`（`screen-extract`） | `--tile-px` 不在 96–768，或截图超过 4096×4096 | 修正周期；先把截图缩小——读取器会找到新周期 |
+| `E_NOT_DETECTED`（`screen-extract` / `screenProbe*`），`pilot_z` ≈ 4–5 | 不确定：受损水印与错种子的噪声极大值都是这个样子 | 先核对种子；知道缩放比例就加 `--tile-px` / `tilePx`；否则已超出包络（`docs/robustness.md`） |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE`（`screen-extract` 或 `screenProbe*`） | `--tile-px` / `tilePx` 不在 96–768，或截图超过 4096×4096 | 修正周期；先把截图缩小——读取器会找到新周期 |
 | PNG 能解、JPEG 20 不能 | 低于质量下限 | 导出 PNG，或提高强度 |
 | 裁剪/缩放后解不出 | 水印与位置绑定 | `veilmark recover --original …`（保留面积需 ≥ 约 60%） |
 | 浏览器 canvas 空白 / `SecurityError` | 跨域图无 CORS | `crossorigin="anonymous"` + 服务端 CORS 头 |

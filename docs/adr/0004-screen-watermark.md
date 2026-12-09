@@ -1,6 +1,6 @@
 # 0004 — Screen watermark: a tile one to two levels deep, carrying an id
 
-- **Status**: accepted
+- **Status**: accepted; decision 3 superseded by [ADR-0005](0005-screen-reader-in-wasm.md)
 - **Date**: 2026-12-04
 
 ## Context

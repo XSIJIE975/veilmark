@@ -34,7 +34,17 @@ import {
   presetSteps,
   rgbaToImageData,
   SCREEN_MAX_PAYLOAD,
+  SCREEN_MAX_PIXELS,
+  SCREEN_MAX_TILE_PX,
+  SCREEN_MIN_TILE_PX,
   SCREEN_TILE_PX,
+  screenExtractBlob,
+  screenExtractRgba,
+  screenProbeBlob,
+  screenProbeCanvas,
+  screenProbeImage,
+  screenProbeRgba,
+  screenProbeUrl,
   screenTileBlob,
   screenTileImageData,
   screenTileRgba,
@@ -45,6 +55,8 @@ import {
   type ErrorCode,
   type InitOptions,
   type Payload,
+  type ScreenRead,
+  type ScreenReadOptions,
   type ScreenTileOptions,
   type Seeds,
   type StrengthSpec,
@@ -124,7 +136,31 @@ async function consumer(): Promise<void> {
   const tileMax: number = SCREEN_MAX_PAYLOAD;
   if (tile.length !== tileSide * tileSide * 4 || tileMax !== 4) throw new Error('unreachable');
 
-  void [sameKeys, out, t, hex, ber, conf, cls, pay, id, ex2, promiseImage, ex3, blob, blobUrl, ex4, ex5, back, worker2, fromWorker, workerText, req, code, ready, cap, maxLen, minSize, steps, ver, encoded, tileImage, tileBlob];
+  const readOptions: ScreenReadOptions = { blockSeed: 1, payloadSeed: 2 };
+  const readOptionsAt: ScreenReadOptions = { ...readOptions, tilePx: 384 };
+  const read: ScreenRead = screenProbeRgba(bytes, 320, 240, readOptions);
+  const readAt: ScreenRead = screenProbeRgba(bytes, 320, 240, readOptionsAt);
+  const readBlob: Promise<ScreenRead> = screenProbeBlob(new Blob(), readOptions);
+  const readCanvas: ScreenRead = screenProbeCanvas(canvas, readOptions);
+  const readImage: Promise<ScreenRead> = screenProbeImage(null as unknown as ImageBitmap, readOptions);
+  const readUrl: Promise<ScreenRead> = screenProbeUrl('/x.png', readOptions);
+  const extractedRead: ScreenRead = screenExtractRgba(bytes, 320, 240, readOptions);
+  const extractedReadBlob: Promise<ScreenRead> = screenExtractBlob(new Blob(), readOptions);
+  const detected: boolean = read.detected;
+  const readPayload: Uint8Array = read.payload;
+  const readHex: string = read.payloadHex;
+  const readText: string | null = read.text;
+  const readPeriod: number | null = read.tilePx;
+  const readOrigin: [number, number] | null = read.origin;
+  const readPilotZ: number = read.pilotZ;
+  const readFlat: number = read.flatCoverage;
+  const readBer: number | null = read.berEstimate;
+  const readConfidence: number = read.confidence;
+  const readTried: number[] = read.tried;
+  const screenLimits: number[] = [SCREEN_MIN_TILE_PX, SCREEN_MAX_TILE_PX, SCREEN_MAX_PIXELS];
+
+  void [sameKeys, out, t, hex, ber, conf, cls, pay, id, ex2, promiseImage, ex3, blob, blobUrl, ex4, ex5, back, worker2, fromWorker, workerText, req, code, ready, cap, maxLen, minSize, steps, ver, encoded, tileImage, tileBlob,
+    read, readAt, readBlob, readCanvas, readImage, readUrl, extractedRead, extractedReadBlob, detected, readPayload, readHex, readText, readPeriod, readOrigin, readPilotZ, readFlat, readBer, readConfidence, readTried, screenLimits];
 
   // @ts-expect-error strength must be a known preset or { d1, d2 }
   createVeilMark({ blockSeed: 1, payloadSeed: 2, strength: 'extreme' });
@@ -136,6 +172,12 @@ async function consumer(): Promise<void> {
   screenTileRgba('1234', 1, 2);
   // @ts-expect-error a screen id is a string of digits
   packScreenId(123456);
+  // @ts-expect-error a screen read needs the seeds
+  screenProbeRgba(bytes, 320, 240);
+  // @ts-expect-error both seeds are required
+  screenProbeRgba(bytes, 320, 240, { blockSeed: 1 });
+  // @ts-expect-error tilePx is a number
+  screenProbeRgba(bytes, 320, 240, { blockSeed: 1, payloadSeed: 2, tilePx: '384' });
   // @ts-expect-error init() takes an options object
   init('https://cdn.example/x.wasm');
   // @ts-expect-error op must be embed | extract

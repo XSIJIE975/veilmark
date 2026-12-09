@@ -50,7 +50,7 @@ GLOSSARY.md               术语表
 | `fft.rs` | 2 的幂长度的基-2 复数 FFT，支持跨步寻址 | 只有整页读取器的导频锁定在用；crate 私有 |
 | `screen/mod.rs` | 整页瓦片：由密钥推出的小块布局、瓦片渲染、4 字节信封、`ScreenReader` 的公开类型 | 规范见 `docs/format.md` 第二部分；抽样顺序**属于格式** |
 | `screen/deficit.rs` | 平坦底色的亏缺图（形态学 range 门限、33×33 局部均值） | 读取器的前端 |
-| `screen/reader.rs` | 按瓦片周期折叠、FFT 导频锁定、软解码、周期搜索 | 只给 CLI 用——太大，不进 wasm 包 |
+| `screen/reader.rs` | 按瓦片周期折叠、FFT 导频锁定、软解码、周期搜索 | 由 CLI 与 wasm 导出（`screenProbeRgba` / `screenExtractRgba`，ADR-0005）共用 |
 
 ## 不可破坏的不变量
 
@@ -107,7 +107,7 @@ cd web && npm install && npm run build && npm test   # 141 项断言
 | Job | 内容 |
 |---|---|
 | `rust`（ubuntu + windows） | fmt、clippy `-D warnings`、workspace 测试、无默认 feature 的 core、安装 0.2.130 CLI、wasm32 测试 |
-| `wasm` | wasm-pack 构建 + **体积预算 gzip ≤ 64 KiB** |
+| `wasm` | wasm-pack 构建 + **体积预算 gzip ≤ 96 KiB**（ADR-0005 由 64 KiB 上调） |
 | `web` | 构建 wasm、`npm install && npm run build && npm test` |
 | `cli` | 完整命令行往返（含还原与 sweep） |
 

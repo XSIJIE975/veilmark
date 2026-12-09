@@ -31,4 +31,5 @@ this repository and bytes every user downloads.
   numerics are pinned, not assumed.
 - Native parallelism is opt-in (`--features parallel`, default for the CLI)
   and never enabled on wasm32.
-- The size budget for the core wasm is enforced in CI (gzip ≤ 64 KiB).
+- The size budget for the core wasm is enforced in CI (gzip ≤ 64 KiB;
+  raised to 96 KiB by [ADR-0005](0005-screen-reader-in-wasm.md)).

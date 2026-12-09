@@ -16,7 +16,7 @@ VeilMark 把一个短标识（1–256 字节）藏进图像的低频结构，使
 
 ## 嵌入（前端）
 
-前端**只负责嵌入**，不需要任何服务端配置；种子随你的应用配置下发。
+前端负责嵌入图片水印，权威读取在 CLI；**页面截图**也可以在浏览器里读取（见下方 `screenProbeBlob`）。不需要任何服务端配置；种子随你的应用配置下发。
 
 ### 打包器项目（Vite / webpack / Rollup / Vue / React / Svelte …）
 
@@ -90,6 +90,24 @@ document.body.append(overlay);
 ```
 
 瓦片装的是**最多 4 字节的 ID**（`packScreenId`：1–8 位十进制数字，每字节两位）；文本请用图片水印。它只在平坦浅色底上承载信号；能扛什么见 `docs/robustness.md`。
+
+浏览器里用与 CLI 相同的 `ScreenReader` 读回截图（也有 canvas / image / url 包装）：
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+if (read.detected) {
+  read.payloadHex;   // '00123456'，原样展示
+  read.tilePx;       // 找到的瓦片周期：256、384、512 …
+  read.pilotZ;       // 完好时 > 8，受损时约 4
+} else {
+  read.flatCoverage; // 截图中有多少平坦浅色区域可读
+  read.tried;        // 没读到时：折过的每一个周期
+}
+```
+
+**未命中不是错误**。知道缩放比例时传 `tilePx: 256 × scale`（1.5× 为 384，2× 为 512）可跳过搜索。该调用是同步的，wasm 内部无法中断：请放到 Worker 里，取消 = 终止 Worker。周期未知且截图被**缩放**过、或任何未命中，都会跑全量搜索（约 400 次折叠），实测 Chrome 下需要十几到二十几秒（15–27 s）；原生设备像素比命中时接近已知周期的快路径。数字与体积代价见 `docs/adr/0005-screen-reader-in-wasm.md`。
 
 ## 提取与取证（CLI）
 

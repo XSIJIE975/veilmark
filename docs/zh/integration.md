@@ -11,7 +11,7 @@ VeilMark 可接进任何 Web 技术栈：打包器用 ESM，Node 用 CJS，传�
 | IIFE | `dist/veilmark.iife.js` | `<script>` 标签、jQuery 时代页面、`file://`、CDN | **内联 base64**，零请求 |
 | Worker | `dist/worker.mjs` | 主线程之外嵌入 | URL 形态用 `fetch`；Blob 形态内联 |
 
-体积（gzip）：wasm 59.0 KB · `index.mjs` 8.8 KB · worker 4.0 KB · IIFE（含内联 wasm）82.4 KB。
+体积（gzip，约）：wasm ≈ 78.3 KB · `index.mjs` ≈ 10.1 KB · worker ≈ 4.2 KB · IIFE（含内联 wasm）≈ 111.4 KB。
 
 ## 四步接入
 
@@ -180,8 +180,20 @@ document.body.append(overlay);
 - `packScreenId` 接受 1–8 位十进制数字，两位一字节；直接给 1–4 字节的 `Uint8Array` 也行。
   超过 4 字节报 `E_PAYLOAD`，文本装不下。
 - 瓦片只有 1–2 个灰阶深，只在页面平坦、够亮的地方承载信号；没有这种底色的页面读不出东西。
-- 读截图：`veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …`。`veilmark screen-tile`
-  生成同一张瓦片的 PNG 文件。
+- 读截图：`veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …`；也可以在浏览器里用
+  `screenProbeBlob`（同一个读取器，未命中不抛错）：
+
+  ```ts
+  import { screenProbeBlob } from 'veilmark';
+
+  const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+  if (read.detected) console.log(read.payloadHex, read.tilePx, read.pilotZ);
+  else console.log('no watermark', read.flatCoverage, read.tried);
+  ```
+
+  知道缩放比例时传 `tilePx: 256 × scale`。请放到 Web Worker 里：wasm 读取是同步的，
+  周期未知且截图被缩放、或未命中时可能耗时几十秒——取消 = 终止 Worker。
+  实测见 `docs/adr/0005-screen-reader-in-wasm.md`。
 - 格式在 `docs/format.md`（第二部分），取舍在 `docs/adr/0004-screen-watermark.md`，
   能扛什么在 `docs/user/limits.md`。
 
@@ -206,7 +218,8 @@ document.body.append(overlay);
 | `E_IMAGE_TOO_SMALL` | 图小于最小类别 | 换更大的图，或视为"无需保护" |
 | `E_PAYLOAD` | 空、超出该图容量、位图非法、整页瓦片超过 4 字节 | 缩短载荷 / 换更小的位图 / `packScreenId` |
 | `E_STRENGTH` | `d1/d2` 非法 | 用预设 |
-| `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | 调用参数错误 | 修调用点 |
+| `E_TILE_PERIOD` | `tilePx` 不在 96–768（`256 × scale`） | 传正确的周期，或省略让读取器搜索 |
+| `E_BUFFER_LENGTH` / `E_EMPTY_IMAGE` / `E_IMAGE_TOO_LARGE` | 调用参数错误（缓冲长度、零尺寸；图片 > 2²⁶ px，截图 > 2²⁴ px） | 修调用点 |
 | 其他 | 缺陷 | 带浏览器版本与图片尺寸反馈 |
 
 ## 浏览器约束
@@ -233,7 +246,8 @@ console.log(result.payloadHex, result.text);
 
 平铺了整页瓦片的页面，其**截图**用
 `veilmark screen-extract -i shot.jpg --block-seed … --payload-seed …` 读取，
-输出 4 字节的十六进制。
+输出 4 字节的十六进制——或在浏览器里用 `screenProbeBlob` / `screenProbeRgba`
+（同一个读取器；未命中返回 `detected = false` 和诊断信息，而不是抛错）。
 
 ## 与原版 Python 的差异
 

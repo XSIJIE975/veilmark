@@ -68,8 +68,9 @@
 //! # }
 //! ```
 //!
-//! Reading searches hundreds of candidate periods, so it is CLI tooling:
-//! the wasm bindings only export the tile builder.
+//! Reading searches hundreds of candidate periods; [`ScreenReader`] is
+//! shared by the CLI (`veilmark screen-extract`) and the wasm package
+//! (`screenProbeRgba` / `screenExtractRgba`, ADR-0005).
 
 mod deficit;
 mod reader;

@@ -2,7 +2,8 @@
 
 Three things: **embedding** an image watermark (browser, via wasm), marking
 a whole **page** (the screen watermark), and **reading** either back (CLI,
-for forensics). All can also be driven from the Rust API.
+for forensics — or, for a page screenshot, the browser reader below). All can
+also be driven from the Rust API.
 
 ## Parameters
 
@@ -134,7 +135,58 @@ the reader always returns four bytes. Text needs the image watermark.
 
 Render the tile once per payload and cache it — it is a pure function of the
 payload and the seeds — and render it off the main thread like any other
-embedding. Reading a screenshot is CLI tooling: [`screen-extract`](#screen-extract).
+embedding.
+
+### Reading a screenshot in the browser
+
+The same reader the CLI uses is exported to the web package since 0.3.0:
+`screenProbeRgba` for raw RGBA, `screenProbeBlob` for a PNG/JPEG/WebP `Blob`,
+and `screenProbeCanvas` / `screenProbeImage` / `screenProbeUrl` wrappers. A
+miss is **not** an error — `detected` is `false` and the diagnostics say what
+was searched.
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+if (read.detected) {
+  read.payloadHex;   // '00123456' — show it as-is; do not interpret it here
+  read.text;         // the same bytes as UTF-8, or null
+  read.tilePx;       // tile period found: 256, 384, 512 … in image pixels
+  read.pilotZ;       // > 8 when clean, ≈ 4 when damaged
+  read.origin;       // [x, y] of the screenshot corner inside the tile
+  read.berEstimate;  // hard-decision error rate (0 = pristine)
+} else {
+  read.flatCoverage; // how much of the screenshot was flat and light
+  read.pilotZ;       // no lock means no watermark / wrong keys / destroyed
+  read.tried;        // every period that was folded, in order
+}
+```
+
+- Pass `tilePx: 256 × scale` when the scale is known (`384` at 1.5×, `512`
+  at 2×). It skips the search, which is both faster and a little more
+  reliable.
+- With the period unknown, the seven device pixel ratios (256, 320, 384, 448,
+  512, 640, 768) are folded first, so an unscaled screenshot is almost as
+  fast as the known path. A screenshot that was **resized** after capture has
+  a non-native period and runs the full search: measured 15–27 s for
+  1536×864–1920×1080 in Chrome, against 1–2 s at a known period. **Any miss
+  with an unknown period also runs the full search**, whatever the screenshot
+  size — the cost is the 256² FFT per fold (≈ 10 s in Node for 1024×768).
+- The wasm call is synchronous and cannot be interrupted from inside. Run it
+  in a Web Worker for large screenshots (progress per image), and cancel by
+  terminating the worker. Reading 1080p at a known period takes ≈ 1.5 s in
+  Chrome; 3840×2160 takes ≈ 6 s.
+- Limits: `SCREEN_MAX_PIXELS = 2²⁴` (≈ 4096²); a 3840×2160 page captured at
+  1.5× or 2× is already over it and must be downscaled first. Tile periods
+  are 96–768 px. Memory is ≈ 1.4 MB + 19.5 bytes per screenshot pixel, plus
+  the RGBA buffer (≈ 162 MB of wasm memory for 3840×2160, ≈ 285 MB for
+  5120×2880).
+- `screenExtractRgba` / `screenExtractBlob` are the throwing forms: a miss
+  raises `E_NOT_DETECTED`, like `extractRgba` for the image watermark.
+
+The measurements and the size cost are in
+`docs/adr/0005-screen-reader-in-wasm.md`.
 
 ## Rust API
 
@@ -344,8 +396,8 @@ veilmark gen -o original.png --size 640x480         # synthetic test page
 | `E_STRENGTH` | `d1`/`d2` invalid (`d2 > d1`, non-finite, ≤ 0), or an embed with steps below 8/4 | Fix the strength |
 | `E_PAYLOAD` from `screenTileRgba` / `screen-tile` | The screen tile carries at most 4 bytes | Pack the id (`packScreenId`, `hex:`), or use the image watermark for text |
 | `E_NOT_DETECTED` from `screen-extract`, `flat` < 0.2 | Too little flat, light background in the screenshot | Nothing to read: such a page cannot carry the screen watermark |
-| `E_NOT_DETECTED` from `screen-extract`, `pilot_z` ≈ 4–5 | The watermark is there but was destroyed (resize + JPEG) | Pass `--tile-px` if the scale is known; otherwise it is beyond the envelope (`docs/robustness.md`) |
-| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE` from `screen-extract` | `--tile-px` outside 96..=768, or a screenshot over 4096×4096 | Fix the period; downscale the screenshot first — the reader finds the new period |
+| `E_NOT_DETECTED` from `screen-extract` / `screenProbe*`, `pilot_z` ≈ 4–5 | Inconclusive: a damaged watermark and the noise maximum of a full search (wrong keys) both look like this | Verify the seeds first; pass `--tile-px` / `tilePx` if the scale is known; otherwise it is beyond the envelope (`docs/robustness.md`) |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE` from `screen-extract` or `screenProbe*` | `--tile-px` / `tilePx` outside 96..=768, or a screenshot over 4096×4096 | Fix the period; downscale the screenshot first — the reader finds the new period |
 | Extract works after PNG, fails after JPEG 20 | Below the quality floor | Export PNG, or raise strength |
 | Extract fails after crop/scale | Grid is position-keyed | `veilmark recover --original …` (needs ≥ ~60 % of the area) |
 | Browser: canvas is blank / `SecurityError` | Cross-origin image without CORS | `crossorigin="anonymous"` + CORS header |

@@ -60,11 +60,11 @@ jobs:
       - uses: taiki-e/install-action@wasm-pack
       - name: Build wasm
         run: wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
-      - name: Size budget (gzip ≤ 64 KiB)
+      - name: Size budget (gzip ≤ 96 KiB)
         run: |
           size=$(gzip -c web/pkg/veilmark_wasm_bg.wasm | wc -c)
           echo "wasm gzip: $size bytes"
-          test "$size" -le 65536
+          test "$size" -le 98304
 
   web:
     name: Web package

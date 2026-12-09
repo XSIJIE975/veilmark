@@ -1,9 +1,8 @@
 //! # VeilMark for the browser
 //!
-//! Thin wasm-bindgen layer over [`veilmark_core`]. The intended frontend
-//! flow is **embed only**: the page owns the pixels (`ImageData`), the
-//! library returns watermarked pixels; extraction happens offline with the
-//! CLI. `extract*` is still exported for in-browser verification.
+//! Thin wasm-bindgen layer over [`veilmark_core`]. The page owns the pixels
+//! (`ImageData`), the library returns watermarked pixels; `extract*` is
+//! exported for in-browser verification too.
 //!
 //! ```js
 //! import init, { VeilMark } from './pkg/veilmark_wasm.js';
@@ -15,7 +14,9 @@
 //!
 //! For the *screen* watermark — an id hidden in a whole page rather than in
 //! one image — the page repeats [`screenTileRgba`](crate::screenTileRgba) over
-//! the viewport; screenshots are read back with the CLI.
+//! the viewport, and a screenshot is read back with
+//! [`screenProbeRgba`](crate::screenProbeRgba) (or
+//! [`screenExtractRgba`](crate::screenExtractRgba) when a miss should throw).
 //!
 //! Errors surface as `Error` objects whose message starts with a stable
 //! code (`E_NOT_DETECTED`, `E_IMAGE_TOO_SMALL`, …) followed by a colon and
@@ -23,6 +24,7 @@
 
 #![forbid(unsafe_code)]
 
+use veilmark_core::screen::{ScreenProbe, ScreenReader};
 use veilmark_core::{Keys, Strength, Watermarker};
 use wasm_bindgen::prelude::*;
 
@@ -307,9 +309,8 @@ pub fn version() -> String {
 /// is shorter; `block_seed` and `payload_seed` are the keys it is read
 /// back with.
 ///
-/// Reading a screenshot back is CLI tooling (`veilmark screen-extract`): the
-/// reader searches hundreds of tile periods, which would multiply the size
-/// of this module.
+/// Read a screenshot back with [`screen_probe_rgba`] — the same reader as the
+/// CLI's `veilmark screen-extract`.
 ///
 /// # Errors
 /// `E_PAYLOAD` for an empty payload or more than 4 bytes.
@@ -320,6 +321,192 @@ pub fn screen_tile_rgba(
     payload_seed: u32,
 ) -> Result<Vec<u8>, JsError> {
     veilmark_core::screen_tile_rgba(payload, Keys::new(block_seed, payload_seed)).map_err(js_err)
+}
+
+/// One screen-watermark read: the payload when an envelope validated, and
+/// the search diagnostics either way.
+///
+/// Returned by [`screen_probe_rgba`] and [`screen_extract_rgba`]; the web
+/// package copies it into a plain object and calls `free()`.
+#[wasm_bindgen]
+#[derive(Debug)]
+pub struct ScreenReadJs {
+    detected: bool,
+    payload: Vec<u8>,
+    payload_hex: String,
+    text: Option<String>,
+    tile_px: Option<f32>,
+    /// `[x, y]` when detected, empty otherwise.
+    origin: Vec<u32>,
+    pilot_z: f32,
+    flat_coverage: f32,
+    ber_estimate: Option<f32>,
+    confidence: f32,
+    tried: Vec<f32>,
+}
+
+impl ScreenReadJs {
+    fn from_probe(probe: ScreenProbe) -> Self {
+        let (payload, payload_hex, text, tile_px, origin, ber_estimate) = match &probe.report {
+            Some(report) => (
+                report.payload.clone(),
+                report.payload_hex(),
+                report.text(),
+                Some(report.tile_px),
+                vec![report.origin.0, report.origin.1],
+                Some(report.ber_estimate),
+            ),
+            None => (
+                Vec::new(),
+                String::new(),
+                None,
+                // No fold happened at all: report no period rather than a
+                // measurement of zero.
+                (!probe.tried.is_empty()).then_some(probe.tile_px),
+                Vec::new(),
+                None,
+            ),
+        };
+        Self {
+            detected: probe.report.is_some(),
+            payload,
+            payload_hex,
+            text,
+            tile_px,
+            origin,
+            pilot_z: probe.pilot_z,
+            flat_coverage: probe.flat_coverage,
+            ber_estimate,
+            confidence: probe.confidence,
+            tried: probe.tried,
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl ScreenReadJs {
+    /// Whether a payload passed the CRC check.
+    #[wasm_bindgen(getter)]
+    pub fn detected(&self) -> bool {
+        self.detected
+    }
+
+    /// The four payload bytes, zero-padded; empty when not detected.
+    #[wasm_bindgen(getter)]
+    pub fn payload(&self) -> Vec<u8> {
+        self.payload.clone()
+    }
+
+    /// Lower-case hex of the payload; `""` when not detected.
+    #[wasm_bindgen(getter, js_name = payloadHex)]
+    pub fn payload_hex(&self) -> String {
+        self.payload_hex.clone()
+    }
+
+    /// The payload as UTF-8 text, when it is valid UTF-8.
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> Option<String> {
+        self.text.clone()
+    }
+
+    /// The tile period the payload was read at, in image pixels; `undefined`
+    /// when nothing was folded at all.
+    #[wasm_bindgen(getter, js_name = tilePx)]
+    pub fn tile_px(&self) -> Option<f32> {
+        self.tile_px
+    }
+
+    /// `[x, y]`: where the screenshot's top-left pixel sits in the tile,
+    /// in tile pixels; empty when not detected.
+    #[wasm_bindgen(getter)]
+    pub fn origin(&self) -> Vec<u32> {
+        self.origin.clone()
+    }
+
+    /// Peak pilot-correlation z-score: well above 8 when clean, about 4
+    /// when damaged.
+    #[wasm_bindgen(getter, js_name = pilotZ)]
+    pub fn pilot_z(&self) -> f32 {
+        self.pilot_z
+    }
+
+    /// Fraction of the screenshot that was flat and light enough to read.
+    #[wasm_bindgen(getter, js_name = flatCoverage)]
+    pub fn flat_coverage(&self) -> f32 {
+        self.flat_coverage
+    }
+
+    /// Fraction of coded bits whose hard decision disagreed with the decoded
+    /// codeword; `undefined` when not detected.
+    #[wasm_bindgen(getter, js_name = berEstimate)]
+    pub fn ber_estimate(&self) -> Option<f32> {
+        self.ber_estimate
+    }
+
+    /// Mean `|soft metric|` over the coded bits, in `[0, 1]`.
+    #[wasm_bindgen(getter)]
+    pub fn confidence(&self) -> f32 {
+        self.confidence
+    }
+
+    /// Every tile period that was folded, in image pixels, in order.
+    #[wasm_bindgen(getter)]
+    pub fn tried(&self) -> Vec<f32> {
+        self.tried.clone()
+    }
+}
+
+/// Reads the screen watermark back from an RGBA8 screenshot. `tile_px` is
+/// the tile period in image pixels (`256 × scale`) when it is known; omit it
+/// to search (common device pixel ratios first, then the full range).
+///
+/// A miss is **not** an error: check [`ScreenReadJs::detected`] and the
+/// diagnostics. Only dimension, buffer-length, size and period errors throw.
+///
+/// This is a synchronous wasm call that cannot be interrupted from inside:
+/// keep the page responsive by calling it in a Web Worker, and cancel by
+/// terminating the worker.
+///
+/// # Errors
+/// `E_EMPTY_IMAGE`, `E_IMAGE_TOO_LARGE`, `E_BUFFER_LENGTH`, `E_TILE_PERIOD`.
+#[wasm_bindgen(js_name = screenProbeRgba)]
+pub fn screen_probe_rgba(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    block_seed: u32,
+    payload_seed: u32,
+    tile_px: Option<f32>,
+) -> Result<ScreenReadJs, JsError> {
+    let reader = ScreenReader::new(Keys::new(block_seed, payload_seed));
+    let probe = reader
+        .probe_rgba(rgba, width, height, tile_px)
+        .map_err(js_err)?;
+    Ok(ScreenReadJs::from_probe(probe))
+}
+
+/// [`screen_probe_rgba`] that throws `E_NOT_DETECTED` on a miss, like
+/// `extractRgba` does for an image.
+///
+/// # Errors
+/// As [`screen_probe_rgba`], plus `E_NOT_DETECTED` when no envelope
+/// validates.
+#[wasm_bindgen(js_name = screenExtractRgba)]
+pub fn screen_extract_rgba(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    block_seed: u32,
+    payload_seed: u32,
+    tile_px: Option<f32>,
+) -> Result<ScreenReadJs, JsError> {
+    let read = screen_probe_rgba(rgba, width, height, block_seed, payload_seed, tile_px)?;
+    if !read.detected {
+        return Err(js_err(veilmark_core::Error::NotDetected {
+            best_margin: Some(read.confidence),
+        }));
+    }
+    Ok(read)
 }
 
 /// Installs the panic hook once so traps carry a message in the console.

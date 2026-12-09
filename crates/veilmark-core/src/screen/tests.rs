@@ -252,7 +252,7 @@ fn payload_limits_are_enforced() {
 /// FNV-1a over the tile's bytes: a compact fingerprint for the golden test.
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)) * 0x0000_0100_0000_01b3
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
 

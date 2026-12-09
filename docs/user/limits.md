@@ -135,6 +135,6 @@ Practical guidance:
 |---|---|---|
 | Browser (wasm, one thread) | ~10 ms embed | ~150 ms embed, ~75 ms extract |
 | Native CLI (16 threads) | 20–30 ms | 50–60 ms |
-| wasm payload size | — | ~58 KB gzipped |
+| wasm payload size | — | ~78 KB gzipped |
 
 1080p and above: embed in a Worker so the UI thread stays responsive.
