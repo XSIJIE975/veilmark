@@ -172,7 +172,8 @@ pub fn run_marked(
             [255; 3],
         )
     });
-    // One-axis crops from the original README (纵向裁剪 / 横向裁剪 + 填补):
+    // One-axis crops from the original project's README (vertical /
+    // horizontal crop with padding):
     // the grid stays aligned vertically but loses the horizontal blocks.
     both!("crop 10% height only, padded back", |i: &Rgb8| {
         veilmark_attacks::crop_v(i, 0.1, [255; 3])

@@ -26,7 +26,7 @@ result.confidence;  // 0…1
 | < 0.1 | almost certainly not this watermark |
 
 The browser is convenient but not authoritative: it cannot undo geometry and
-has no attack matrix. For a forensic record, use the CLI.
+has no attack matrix. For an authoritative read, use the CLI.
 
 ## With the CLI
 
@@ -87,7 +87,8 @@ veilmark extract -i badly_damaged.png --block-seed 1234 --payload-seed 5678 --be
 ```
 
 This returns the strongest candidate even when the checksum fails, with
-`crc=false` and a warning. It exists to triage: "is there any signal left?".
+`crc=false` and a warning. It answers one question quickly: "is there any
+signal left?".
 A clean image also returns bytes here, so **never** record a `crc=false`
 payload as a detection, and the exit status stays `3`.
 
@@ -117,6 +118,25 @@ light enough to read, `folds` how many periods were tried.
 - A clean screenshot, a page without enough flat light background, or a
   screenshot damaged beyond the envelope gives exit `3` and no payload. What
   survives is tabulated in [limits.md](limits.md).
+
+### In the browser (since 0.3.0)
+
+The same reader is exported by the npm package, so a page can read a
+screenshot locally:
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+if (read.detected) console.log(read.payloadHex, read.tilePx, read.pilotZ);
+else console.log('no watermark', read.flatCoverage, read.tried);
+```
+
+A miss is `detected: false`, not an exception. `tilePx` can be passed when
+the scale is known. The call is synchronous and cannot be interrupted, so run
+it in a Web Worker for large screenshots and cancel by terminating the
+worker. The CLI stays the reference for a record: it prints the full read and
+is the tool the measurements are made with.
 
 ## Reading a logo
 

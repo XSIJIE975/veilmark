@@ -1,6 +1,6 @@
 # 开发文档
 
-构建、测试、修改、发布 VeilMark 所需的全部内容。
+构建、测试、修改、发布 VeilMark 所需的全部内容。贡献流程（issue、pull request、changeset、ADR 流程）见 [CONTRIBUTING.md](../../CONTRIBUTING.md)（英文）；本文只讲代码。
 
 ## 环境要求
 
@@ -12,7 +12,7 @@
 | Node.js | 20+ | `web/` 构建、冒烟测试、wasm 测试 runner |
 | `wasm-opt`（可选） | binaryen | 更小的 wasm |
 
-**不需要 Python**：仓库内 contains 任何 Python 代码。上游 `blind_watermark` 只作为算法出处引用。
+**不需要 Python**：仓库内不包含任何 Python 代码。上游 `blind_watermark` 只作为算法出处引用（`docs/adr/0001-single-format-dithered-qim.md`）。
 
 ## 目录与依赖策略
 
@@ -34,7 +34,7 @@ GLOSSARY.md               术语表
 
 | 模块 | 职责 | 备注 |
 |---|---|---|
-| `dims.rs` | 所有尺寸计算，全部 checked | `MAX_PIXELS = 2²⁶`；`block_num = ⌊w/8⌋·⌊h/8⌋` |
+| `dims.rs` | 所有尺寸计算，全部 checked | `MAX_PIXELS = 2²⁶`；`block_num = ⌊W/8⌋·⌊H/8⌋`（W、H 为补成偶数后的尺寸） |
 | `rng.rs` | MT19937（numpy legacy 播种） | 抽样顺序**属于格式** |
 | `color.rs` | BT.601 YUV（f32、0..255、U/V 以 127.5 为中心） | 精确逆矩阵 |
 | `dwt.rs` | 一层正交 Haar；`dwt2_full` / `dwt2_ll` / `idwt2` | 提取不算细节子带 |
@@ -63,13 +63,13 @@ GLOSSARY.md               术语表
 ## 构建与测试
 
 ```console
-cargo test --workspace --release                     # 原生：138 个测试（另有 5 个 wasm 目标测试；1 个长测试默认忽略）
+cargo test --workspace --release                     # 原生：各 crate 的单元 + 文档测试（1 个长测试默认忽略）
 cargo test -p veilmark-core --features parallel      # 含并行一致性测试
-cargo test -p veilmark-wasm --target wasm32-unknown-unknown   # 5 个测试；需匹配版本的 runner
+cargo test -p veilmark-wasm --target wasm32-unknown-unknown   # wasm 目标测试；需匹配版本的 runner
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 wasm-pack build crates/veilmark-wasm --release --target web --out-dir ../../web/pkg
-cd web && npm install && npm run build && npm test   # 141 项断言
+cd web && npm install && npm run build && npm test   # Node 冒烟测试 + 类型检查
 ```
 
 `.cargo/config.toml` 用的是裸名 `wasm-bindgen-test-runner`，所以先装匹配版本：`cargo install wasm-bindgen-cli --version 0.2.130`（CI 也是这么做的）。若本机 PATH 里是旧版 runner，用 `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=/path/to/runner` 对单条命令覆盖。
@@ -107,18 +107,25 @@ cd web && npm install && npm run build && npm test   # 141 项断言
 | Job | 内容 |
 |---|---|
 | `rust`（ubuntu + windows） | fmt、clippy `-D warnings`、workspace 测试、无默认 feature 的 core、安装 0.2.130 CLI、wasm32 测试 |
+| `msrv` | 在声明的 `rust-version` 上 `cargo check --workspace --all-targets --locked` |
 | `wasm` | wasm-pack 构建 + **体积预算 gzip ≤ 96 KiB**（ADR-0005 由 64 KiB 上调） |
 | `web` | 构建 wasm、`npm install && npm run build && npm test` |
-| `cli` | 完整命令行往返（含还原与 sweep） |
+| `examples` | 构建 npm 包、检查纯 `<script>` 示例、构建三个 Vite 示例 |
+| `release-scripts` | 根目录 `npm test`——发布脚本的版本守卫只在真实发布前跑这一次 |
+| `cli` | 完整命令行往返（含还原、sweep 与整页水印） |
+
+`.github/workflows/version.yml`（push 到 `main`）打开 changesets 的版本 PR；`.github/workflows/release.yml`（`v*` tag，或手动触发、默认 dry run）发布到 npm 与 crates.io。维护者步骤与仓库设置见 [`docs/releasing.md`](../releasing.md)（英文）。
 
 ## 发布清单
 
+版本由 changesets 管理，不要手工改。
+
 1. fmt/clippy/全部测试/web 测试/CI 全绿。
-2. 在安静机器上重算 `docs/robustness.md` 与 README 表格。
-3. 升 workspace `version`，写 `CHANGELOG.md`。
-4. `web/package.json` 版本与 workspace 一致。
-5. 发布前确认 crates.io / npm 名称仍可用（尚未核实，见 ADR-0001）。
-6. 打 tag，release notes 附体积数字。
+2. 在安静机器上重算 `docs/robustness.md` 的数字。
+3. `npm run changeset` → 选 `patch` / `minor` / `major` → 提交。
+4. 合并 **Version Packages** PR（`changeset version` + `scripts/sync-versions.mjs` 同步 `Cargo.toml`、`web/package.json`、`Cargo.lock`）。
+5. 打 tag：`git tag vX.Y.Z && git push origin vX.Y.Z`。`Release` 构建、测试，按依赖顺序发布到 npm 与 crates.io（幂等），并创建 GitHub Release。
+6. 本地可用 `DRY_RUN=1 node scripts/release.mjs` 演练，或以 `dry_run: true` 运行 workflow。
 
 ## 调试工具
 

@@ -12,7 +12,7 @@ VeilMark 把 1–256 字节的不透明标识嵌进图像低频结构，提取�
 
 | 增强 | 解决的问题 |
 |---|---|
-| 逐块秘密抖动 | 原版在 JPEG q=30 时 40% 比特翻转、q=25 反而恢复的"死区" |
+| 逐块秘密抖动 | 原版格点在 JPEG q32、q36 丢约 22% 比特、相邻质量仅约 1% 的"死区" |
 | CRC + 卷积码载荷 | 原版 1 bit 错即毁整串；无水印图会返回乱码 |
 | 模板匹配还原 | 裁剪/缩放后块网格错位（需原图） |
 
@@ -20,15 +20,19 @@ VeilMark 把 1–256 字节的不透明标识嵌进图像低频结构，提取�
 
 三种形态任选，详见 `web/README.md`：
 
+① 打包器（Vite / webpack / Vue / React）：
+
 ```ts
-// ① 打包器（Vite/webpack/Vue/React）
 import { init, createVeilMark, embedBlob } from 'veilmark';
+
 await init();
 const wm = createVeilMark({ blockSeed: 1234, payloadSeed: 5678 });
 const marked: Blob = await embedBlob(file, wm, 'id-0000001|id-000000000');
+```
 
-// ② 传统 <script>（单文件、内联 wasm）——classic script 不支持顶层 await，
-//    要包在 async 函数里
+② 传统 `<script>`（单文件、内联 wasm）——classic script 不支持顶层 await，要包在 async 函数里：
+
+```html
 <script src="veilmark/dist/veilmark.iife.js"></script>
 <script>
   (async () => {
@@ -37,9 +41,13 @@ const marked: Blob = await embedBlob(file, wm, 'id-0000001|id-000000000');
     const imageData = await VeilMark.embedImage(imgEl, wm, 'id-0000001');
   })();
 </script>
+```
 
-// ③ Worker（≥1080p 建议）
+③ Worker（≥1080p 建议）：
+
+```ts
 import { createWorker, embedInWorker } from 'veilmark';
+
 const rgba = await embedInWorker(createWorker(), data, w, h, 'id-0000001', [1234, 5678]);
 ```
 
@@ -52,7 +60,7 @@ const rgba = await embedInWorker(createWorker(), data, w, h, 'id-0000001', [1234
 - **容量**：越短越稳。`veilmark inspect --size WxH` 查每种尺寸能放多少字节。
 - **页面截图**也可以在浏览器里读：`screenProbeBlob` / `screenProbeRgba`（与 CLI 同一个读取器；未命中返回 `detected = false` 与诊断，不抛错）。同步调用，建议放 Worker；周期未知且截图被缩放时可能耗时几十秒。见 `docs/adr/0005-screen-reader-in-wasm.md`。
 
-## 3. 取证提取（CLI）
+## 3. 读取（CLI）
 
 ```console
 # 普通提取
@@ -74,7 +82,7 @@ veilmark robustness -i original.png --compare-plain --block-seed 1234 --payload-
 veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
 ```
 
-取证记录应包含：载荷、`confidence`、`ber`、用的种子与强度、原图与待读图片的哈希；截图再加
+读取记录应包含：载荷、`confidence`、`ber`、用的种子与强度、原图与待读图片的哈希；截图再加
 `screen-extract` 打印的 `tile_px`、`origin` 与 `pilot_z`。
 
 ## 4. 能扛什么、不能扛什么
@@ -129,7 +137,7 @@ YUV → Haar DWT(LL) → 4×4 DCT → 块内置乱(种子) → SVD
 `magic(0x56) | 4 字节 ID | CRC-16`（56 比特），用同一个卷积码。读取时把截图按瓦片周期折叠、
 与导频做互相关找出裁切起点和缩放，再软解。
 
-两个种子都不是密码；强度 `d1/d2` 不是秘密，但嵌入端与提取端必须一致。
+两个种子都不是密码；强度 `d1/d2` 不是密钥：两端最好一致，用别的设置也可能解出，只是置信度更低。
 
 ## 7. 构建
 

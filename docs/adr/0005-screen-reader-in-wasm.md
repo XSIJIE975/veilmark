@@ -11,9 +11,8 @@ tooling**: the screenshot reader searches hundreds of tile periods, and no
 page was expected to perform that step. The wasm package exported the tile
 builder only.
 
-A real browser consumer now exists: an internal forensic page that lets an
-operator drop a screenshot and see the four-byte id it carries, without
-sending the image to a server. The reader itself is already in
+A page can now need this step locally: to show the id a screenshot carries
+without sending the image anywhere. The reader itself is already in
 `veilmark_core::screen::ScreenReader`; the CLI and any browser must share one
 implementation, or the two can disagree about the format.
 
@@ -110,8 +109,7 @@ that limit (18.6 Mpx / 33.2 Mpx) and must be downscaled first.
   path is the fast path; a resized screenshot can take tens of seconds.
 - A miss carries the search diagnostics (`pilotZ`, `flatCoverage`, `tried`), so
   the UI can explain *why* nothing was read instead of only showing an error.
-- The payload is still opaque: the library does not turn the four bytes into an
-  id, a name or a department. Consumers display the hex / UTF-8 and resolve it
-  elsewhere.
-- The CLI remains the authoritative forensic tool: it adds recovery and the
-  attack matrix. The browser reader is for triage.
+- The payload is still opaque: the library does not interpret the four bytes.
+  Consumers display the hex / UTF-8 and resolve it elsewhere.
+- The CLI remains the authoritative reader: it adds recovery and the
+  attack matrix. The browser reader is for a quick check.

@@ -1,6 +1,6 @@
 //! `veilmark` — command-line companion for the VeilMark blind watermark.
 //!
-//! Embedding is the frontend's job (wasm); this tool is the forensic side:
+//! Embedding is the frontend's job (wasm); this tool is the reading side:
 //! it extracts payloads from images that left the browser, measures how much
 //! abuse a watermark survives, and undoes crop/scale attacks when the
 //! original image is available. For the *screen* watermark — the one a web
@@ -299,7 +299,7 @@ fn parse_scale(spec: &str) -> Result<(f64, f64), String> {
         .parse()
         .map_err(|_| format!("bad scale max {b:?}"))?;
     // `0.5,inf` used to be accepted and silently clamped to 1.0 by the
-    // recover crate; reject it here so the operator sees the real range.
+    // recover crate; reject it here so the user sees the real range.
     if !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
         return Err(format!(
             "scale range must satisfy 0 < min <= max with finite values, got {spec:?}"

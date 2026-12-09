@@ -39,7 +39,7 @@ be retried. The IIFE build initialises automatically at load.
 | Name | Required | Notes |
 |---|---|---|
 | `blockSeed`, `payloadSeed` | yes | integers in `[0, 2³²−1]`. When you change them, store which pair was used when on the server. They are **not secrets** — see `docs/security-model.md`. |
-| `strength` | no | `'light'`, `'standard'` (default), `'strong'`, or `{ d1, d2 }`. Bigger survives more JPEG but is more visible. Both sides must agree. |
+| `strength` | no | `'light'`, `'standard'` (default), `'strong'`, or `{ d1, d2 }`. Bigger survives more JPEG but is more visible. Not a key: both sides should agree, though another setting may still decode with lower confidence. |
 | payload | yes | string (UTF-8, ≤ 256 **bytes**) or `Uint8Array`; a packed bitmap for image watermarks. |
 
 `maxPayloadLen(w, h)` tells you the byte budget for an image;
@@ -229,7 +229,7 @@ document.body.append(overlay);
 |---|---|---|
 | One image | `embedImage` / `embedCanvas` | one full-image pass |
 | An image as a file or URL | `embedBlob` / `embedUrl` | same |
-| Every image on a page | intercept at your data layer (the component that owns the `<img src>`) and embed before setting `src`; per-image cost grows with area | 1080p ≈ 150 ms each, so batch in a Worker |
+| Every image on a page | intercept at your data layer (the component that owns the `<img src>`) and embed before setting `src`; per-image cost grows with area | 1080p ≈ 100 ms each, so batch in a Worker |
 | Every **screenshot** of the page | repeat the screen tile as an overlay (`screenTileBlob`) | one small tile per id; nothing per frame |
 | Whole-page rasterisation (text included) | out of scope of this library: rasterise with html2canvas/snapdom first, then `embedCanvas` | loses text selection, SEO, accessibility |
 
@@ -270,7 +270,7 @@ as "nothing to protect here" rather than a fatal error.
 
 ## Verifying a watermark
 
-In the browser (for QA, not for forensics):
+In the browser (for a quick check, not as an authoritative read):
 
 ```ts
 const result = await extractBlob(marked, wm);

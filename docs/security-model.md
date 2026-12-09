@@ -20,7 +20,7 @@ read a screenshot locally (`screenProbeBlob`). This does not change the threat
 model: the seeds and the tile format already live in the page, so anyone who
 can run it can build a tile or read one. The browser reader only removes a
 round-trip to the CLI; the payload is still an opaque id, never a secret, and
-the CLI remains the authoritative forensic tool.
+the CLI remains the authoritative reader.
 
 ## What it does not do
 
@@ -39,7 +39,7 @@ the CLI remains the authoritative forensic tool.
    keep the record of which pair was used when on the server. Treat a seed
    as "public to anyone who reads JavaScript", because it is.
 3. **Detection is explicit.** The CRC-gated decoder returns `E_NOT_DETECTED`
-   rather than garbage. A forensic report must record the confidence value
+   rather than garbage. A record of the read must include the confidence value
    alongside the payload.
 4. **The original image is a secret worth protecting.** Recovery of
    geometric attacks requires it; it also lets anyone re-run the pipeline.

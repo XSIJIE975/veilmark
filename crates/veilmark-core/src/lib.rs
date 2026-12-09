@@ -45,8 +45,8 @@
 //! deep, holding a four-byte id. Every screenshot of that page then carries
 //! the id. [`ScreenReader`] reads it back from a screenshot without knowing
 //! the crop or the scale, and a CRC check gates the result the same way.
-//! The tile fits in the wasm package; the reader is native-only. The format
-//! is specified in `docs/format.md`, Part II.
+//! Both ship in the wasm package: the tile builder since 0.2.0, the reader
+//! since 0.3.0. The format is specified in `docs/format.md`, Part II.
 //!
 //! ```
 //! use veilmark_core::{screen_tile_rgba, Keys, ScreenReader};

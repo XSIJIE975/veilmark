@@ -9,9 +9,9 @@
 | A plain `<script>` page, jQuery, `file://`, CDN | `veilmark.iife.js` | inline base64, no request |
 | A big image and a UI thread to protect | `createWorker()` | `fetch` or inline |
 
-Images, PDFs and videos are out of scope: VeilMark works on RGBA pixels, so
-rasterise first (canvas, `html2canvas`, a PDF renderer) and watermark the
-bitmap.
+PDFs, videos and vector formats are out of scope: VeilMark works on RGBA
+pixels, so rasterise first (canvas, `html2canvas`, a PDF renderer) and
+watermark the bitmap.
 
 ## Setup
 
@@ -29,7 +29,8 @@ const wm = createVeilMark({
 - `blockSeed` / `payloadSeed` decide *where* the watermark lives. Both sides
   must use the same pair. They are not secrets.
 - `strength` decides *how strongly* it is written. Bigger survives more
-  compression and is more visible. Extraction must use the same strength.
+  compression and is more visible. Use the same strength to read it back:
+  it is not a key, so another preset may still decode, with lower confidence.
 
 ## Embedding
 
@@ -145,7 +146,8 @@ document.body.append(overlay);
 - `packScreenId` throws a `RangeError` for anything but 1–8 decimal digits;
   any `Uint8Array` of 1–4 bytes is accepted as well. Text does not fit.
 - To change the id: remove the overlay, revoke the URL, build the next tile.
-- Reading a screenshot back is a CLI step: [verification.md](verification.md).
+- Reading a screenshot back works in the browser (`screenProbeBlob`, a miss
+  is not an error) and with the CLI: [verification.md](verification.md#reading-a-screenshot-screen-watermark).
 
 ## Choosing what to watermark
 

@@ -2,7 +2,8 @@
 
 What VeilMark promises. All numbers below are *measured* with the CLI on the
 640×480 document-page test image (`veilmark gen`), 18-byte payload
-`id-0000001|id-0001`, standard strength, and reproduced by:
+`id-0000001|id-0001`, standard strength, with the CLI's default seeds
+(`--block-seed 1 --payload-seed 1`), and reproduced by:
 
 ```console
 veilmark gen -o original.png
@@ -43,7 +44,7 @@ Recovery needs the original at its embedded resolution; 640×480 takes
 scan is capped at four pyramid levels, so a 4K original takes tens of seconds
 and a ~100 MP one minutes and several GB — for such images downscale both the
 original and the attacked copy by the same factor first; the estimate is
-scale-invariant up to the 1-px refinement. Recovery is a forensic step, not a
+scale-invariant up to the 1-px refinement. Recovery is an offline step, not a
 browser feature.
 
 ## Reading a damaged image (best effort)
@@ -53,8 +54,8 @@ payload of the class with the strongest signal even when the CRC fails, with
 `crc_ok = false` and an explicit warning. This is the original project's
 "soft values, threshold it yourself" mode, kept as a hint: a clean image also
 yields bytes, so the CLI exit status stays `3` and such a payload must never
-be recorded as a detection. Use it to triage, then decide whether to recover
-the geometry or declare the watermark destroyed.
+be recorded as a detection. Use it as a quick check, then decide whether to
+recover the geometry or declare the watermark destroyed.
 
 ## The dead zone, and what the dither does about it
 
@@ -136,11 +137,11 @@ setting may give other numbers.
 | region 400×400 CSS px: q75 | yes | yes | yes |
 | a plain region of 420×128 CSS px, cropped out alone: PNG / q75 / q70 / q65 / q60 | yes / yes / **no** / **no** / **no** | yes / yes / yes / yes / **no** | yes / yes / yes / yes / yes |
 
-The overlay has the largest z-index a browser accepts, so anything drawn on
-top of the page is marked like the page. The region above is such content:
-its plain background comes out at the tile's three levels — 26 % unchanged,
-51 % one level down, 22 % two levels down, ΔE2000 mean 0.215 — and the whole
-page, with that region on it, decoded at PNG and q75 on all three displays.
+The overlay has the largest z-index a browser accepts, so it sits above
+every other element of the page. That region's plain background comes out at
+the tile's three levels — 26 % of its pixels unchanged, 51 % one level down,
+22 % two levels down, ΔE2000 mean 0.215 — and a page with such a region on it
+decoded at PNG and q75 on all three displays.
 
 **Region screenshots and the JPEG grid.** A region crop starts anywhere, so
 JPEG's 8×8 grid sits at an arbitrary offset to the 8-px chips. The same

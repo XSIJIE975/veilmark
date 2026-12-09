@@ -22,23 +22,22 @@ Alternatives:
    force). A 0.6–2× scale range on a megapixel image is a 4-D search with no
    reference signal; not feasible in a browser.
 3. Port `recover.py`: estimate the placement against the original, invert it,
-   then extract. Needs the original — which a forensic workflow has, because
-   the server issued the image.
+   then extract. Needs the original — which the side that issued the
+   watermarked copy still has.
 
 ## Decision
 
 Option 3, in its own crate (`veilmark-recover`), with a pyramid search over
 scale and position using normalised cross-correlation computed from
 integral images (no OpenCV). The core wasm does not include it; the CLI
-exposes it as `veilmark recover` and as the `--original` flag of `attack` /
-`robustness`.
+exposes it as `veilmark recover` and as the `--original` flag of `attack`.
 
 ## Consequences
 
 - **Honest robustness envelope**: without the original, geometric attacks
   are out of scope and the documentation says so. With it, crop + arbitrary
   scale in [0.5, 2] is recovered to ≤1 px and the payload reads cleanly.
-- Recovery is a *forensic* step (seconds per image), not a browser feature.
+- Recovery is an *offline* step (seconds per image), not a browser feature.
   The browser only embeds.
 - Pure rotation is still unsupported (the search is translation + scale
   only). Rotation by a known angle can be undone by the attacker model

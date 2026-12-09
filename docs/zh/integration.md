@@ -31,7 +31,7 @@ const marked = await embedBlob(file, wm, 'id-0000001|id-0001'); // 3. 嵌入
 | 名称 | 必填 | 说明 |
 |---|---|---|
 | `blockSeed`、`payloadSeed` | 是 | `[0, 2³²−1]` 的整数。换种子时记下用过哪一对，对应关系存服务端。**不是密钥**（见 `docs/security-model.md`） |
-| `strength` | 否 | `'light'`、`'standard'`（默认）、`'strong'`，或 `{d1, d2}`。越大越抗压、越可见；两端必须一致 |
+| `strength` | 否 | `'light'`、`'standard'`（默认）、`'strong'`，或 `{d1, d2}`。越大越抗压、越可见。不是密钥：两端最好一致，用别的设置也可能解出，只是置信度更低 |
 | payload | 是 | 字符串（UTF-8，≤256 **字节**）或 `Uint8Array`；图像水印传 `packBitmap(...)` 的结果 |
 
 `maxPayloadLen(w,h)` 给该图的字节预算；`minImageSize(bytes)` 给最小图尺寸。
@@ -201,7 +201,7 @@ document.body.append(overlay);
 
 | 位置 | 调用 | 成本 |
 |---|---|---|
-| 单张图片 | `embedImage` / `embedCanvas` / `embedBlob` | 一次全图处理（1080p 约 150 ms） |
+| 单张图片 | `embedImage` / `embedCanvas` / `embedBlob` | 一次全图处理（1080p 约 100 ms） |
 | 页面所有图片 | 在你自己的数据层拦截（设置 `<img src>` 之前嵌入） | 随面积线性增长，批量放 Worker |
 | 页面的每一张**截图** | 把整页瓦片平铺成覆盖层（`screenTileBlob`） | 每个 ID 一张小图，之后零开销 |
 | 整页栅格化（覆盖正文） | 先用 html2canvas/snapdom 栅格化，再 `embedCanvas` | 失去文本选择、SEO、可访问性 |

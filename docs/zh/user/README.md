@@ -1,13 +1,13 @@
 # VeilMark 用户指南（中文速览）
 
 VeilMark 把一段短标识隐写进图片，之后即使图片被保存、重新压缩、裁剪或缩放，
-仍有机会读回来。它跑在浏览器里（WebAssembly，无需服务端），另带一个取证用的 CLI。
+仍有机会读回来。它跑在浏览器里（WebAssembly，无需服务端），另带一个用来读回水印的 CLI。
 
 **适合**：给图片打一个不透明 id，事后再读回来（泄露溯源）。
 **不适合**：访问控制、DRM、或作为所有权证明。种子在前端包里，
 任何人都能读到。
 
-完整英文文档：[README](../../user/README.md) · [接入](../../user/embedding.md) · [取证](../../user/verification.md) · [能力边界](../../user/limits.md)
+完整英文文档：[README](../../user/README.md) · [接入](../../user/embedding.md) · [读取](../../user/verification.md) · [能力边界](../../user/limits.md)
 
 ## 五分钟上手
 
@@ -89,7 +89,9 @@ veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678
 screen-extract` 仍能读回 4 字节 ID。ID 用 `packScreenId` 打包（1–8 位十进制数字）。它只在
 页面平坦够亮的地方承载信号。接入写法见
 [integration.md](../integration.md#整页水印-screen-watermark)，能扛什么见
-[limits.md](../../user/limits.md#screenshots-screen-watermark)。
+[limits.md](../../user/limits.md#screenshots-the-screen-watermark)。0.3.0 起浏览器里也能读：
+`screenProbeBlob` 用的是与 CLI 相同的读取器，未命中返回 `detected = false` 而不抛错；调用是同步的，
+大截图请放进 Worker。
 
 ## 错误码
 

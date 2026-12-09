@@ -1,6 +1,6 @@
 # 使用文档
 
-两侧：**嵌入**（浏览器，wasm）与**读取**（CLI 做取证；页面截图也可以在浏览器里读）。Rust API 两边都能驱动。
+两侧：**嵌入**（浏览器，wasm）与**读取**（CLI 负责读取；页面截图也可以在浏览器里读）。Rust API 两边都能驱动。
 
 ## 参数
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | `blockSeed` / `block_seed` | u32，`[0, 2³²−1]` 整数 | 必填 | 派生每个 4×4 块的 16 系数置换与两个抖动偏移 |
 | `payloadSeed` / `payload_seed` | 同上 | 必填 | 派生编码比特在整图上的散布置换 |
-| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM 格点步长。越大越鲁棒、越可见。**不是密钥**，但两端必须一致。预设：light 28/16（41.9 dB）、standard 36/20（40.1 dB，JPEG ≥ 32）、strong 48/28（37.3 dB，≥ 24）；自定义需 `d1 ≥ 8`、`4 ≤ d2 ≤ d1` |
+| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM 格点步长。越大越鲁棒、越可见。**不是密钥**：两端最好一致，用别的设置也可能解出，只是置信度更低。预设：light 28/16（41.9 dB）、standard 36/20（40.1 dB，JPEG ≥ 32）、strong 48/28（37.3 dB，≥ 24）；自定义需 `d1 ≥ 8`、`4 ≤ d2 ≤ d1` |
 | `payload` | `string`（UTF-8）或 `Uint8Array` | — | 1…256 **字节**。字符串按 UTF-8 编码，一个汉字 3 字节。位图水印见下 |
 | `width`、`height` | 正整数 | — | 像素。缓冲必须是 RGBA（`w*h*4`）。上限 2²⁶ 像素，且图要装得下载荷类别 |
 | `wasmUrl`（init） | URL / 字节 / Module | 同目录文件 | 特殊托管方式时才需要 |
@@ -42,7 +42,7 @@ const marked = await embedBlob(file, wm, 'id-0000001|id-000000000');
 const result = await extractBlob(marked, wm);
 result.text;        // 'id-0000001|id-000000000'（string | undefined）
 result.payload;     // 同样的字节
-result.confidence;  // 0…1，写进取证记录
+result.confidence;  // 0…1，和载荷一起记录
 ```
 
 上限 1…256 **字节** UTF-8。更长的值请哈希或拆字段；不要嵌个人信息。
@@ -226,13 +226,13 @@ $ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 567
 pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
 ```
 
-第二行（stderr）是取证记录：`tile_px` 是读出时的瓦片周期，`flat` 是截图中平坦够亮、可读的比例，`folds` 是试过的周期数。
+第二行（stderr）是这次读取的记录：`tile_px` 是读出时的瓦片周期，`flat` 是截图中平坦够亮、可读的比例，`folds` 是试过的周期数。
 
 - `--tile-px`：已知瓦片周期时传入（图像像素，`256 × scale`；1.5 倍屏上截取、之后没有缩放就是 `384`）。省掉搜索——截图被缩放过后搜索约需 9 秒。
 - 退出码同 `extract`（`0`、`3`、`2`），但 `--json` 时恒为 `0`。
 - `--json` 输出一个对象：`detected`，命中时有 `payload`、`origin`、`ber_estimate`；恒有 `confidence`、`pilot_z`、`tile_px`、`flat_coverage`、`folds`——没解出时它们说明搜了什么。
 
-限制：截图最大 4096×4096，瓦片周期须在 96–768 像素之间（瓦片按 CSS 尺寸的 0.375–3 倍显示）。
+限制：截图总像素不超过 2²⁴（约 4096²，单边可以更宽），瓦片周期须在 96–768 像素之间（瓦片按 CSS 尺寸的 0.375–3 倍显示）。
 
 ### attack
 
@@ -241,7 +241,7 @@ veilmark attack -i marked.png -a jpeg:40 -a brightness:0.8
 veilmark attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png
 ```
 
-规格：`jpeg:<q>`、`resize:<s>`、`crop:<f>`（裁掉四周 f 并**补回原位**，等价"已知参数的截图还原"）、`cropv:<f>` / `croph:<f>`（只裁上下 / 左右并补回，即原版的纵向/横向裁剪）、`croponly:<f>`（只裁不补，`recover` 能还原的形态）、`cropshift:<k>`、`brightness:<r>`、`salt:<r>`、`occlude:<f>`、`rotate:<deg>`。带 `--original` 时先做几何还原；NCC < 0.50 会打印警告。
+规格：`jpeg:<q>`、`resize:<s>`、`crop:<f>`（裁掉四周 f 并**补回原位**，等价于已知参数的还原）、`cropv:<f>` / `croph:<f>`（只裁上下 / 左右并补回，即原版的纵向/横向裁剪）、`croponly:<f>`（只裁不补，`recover` 能还原的形态）、`cropshift:<k>`、`brightness:<r>`、`salt:<r>`、`occlude:<f>`、`rotate:<deg>`。带 `--original` 时先做几何还原；NCC < 0.50 会打印警告。
 
 ### recover
 
@@ -287,7 +287,7 @@ veilmark gen -o original.png --size 640x480     # 合成测试页
 | `E_PAYLOAD`（`screenTileRgba` / `screen-tile`） | 整页瓦片最多装 4 字节 | ID 控制在 4 字节以内（`packScreenId`、`hex:`），或改用图片水印嵌文本 |
 | `E_NOT_DETECTED`（`screen-extract`），`flat` < 0.2 | 截图里平坦浅色底太少 | 无可读信号：这类页面承载不了整页水印 |
 | `E_NOT_DETECTED`（`screen-extract` / `screenProbe*`），`pilot_z` ≈ 4–5 | 不确定：受损水印与错种子的噪声极大值都是这个样子 | 先核对种子；知道缩放比例就加 `--tile-px` / `tilePx`；否则已超出包络（`docs/robustness.md`） |
-| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE`（`screen-extract` 或 `screenProbe*`） | `--tile-px` / `tilePx` 不在 96–768，或截图超过 4096×4096 | 修正周期；先把截图缩小——读取器会找到新周期 |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE`（`screen-extract` 或 `screenProbe*`） | `--tile-px` / `tilePx` 不在 96–768，或截图超过 2²⁴ 像素 | 修正周期；先把截图缩小——读取器会找到新周期 |
 | PNG 能解、JPEG 20 不能 | 低于质量下限 | 导出 PNG，或提高强度 |
 | 裁剪/缩放后解不出 | 水印与位置绑定 | `veilmark recover --original …`（保留面积需 ≥ 约 60%） |
 | 浏览器 canvas 空白 / `SecurityError` | 跨域图无 CORS | `crossorigin="anonymous"` + 服务端 CORS 头 |

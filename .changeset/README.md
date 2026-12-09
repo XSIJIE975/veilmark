@@ -26,4 +26,5 @@ npm run check-versions
 ```
 
 Use `patch` for fixes, `minor` for new capabilities, `major` for format or API
-breaks (a format break also needs `docs/format.md` and `VERSION` updated).
+breaks (a format break also needs `docs/format.md` and `payload::VERSION`
+updated).

@@ -61,7 +61,8 @@ pub fn crop_pad_back(
 }
 
 /// Cuts a fraction `f` off the top and bottom edge and pads the canvas back
-/// to the original size (`cropv:<f>`, the original's "纵向裁剪 / 填补").
+/// to the original size (`cropv:<f>` — the original project's vertical crop
+/// with padding).
 /// `f` is clamped to `[0, 0.5]` (0.5 empties the axis); a degenerate value
 /// returns a copy.
 #[must_use]
@@ -71,7 +72,8 @@ pub fn crop_v(img: &Rgb8, f: f64, fill: [u8; 3]) -> Rgb8 {
     crop_pad_back(img, 0, cut, img.w, h, img.w, img.h, fill)
 }
 
-/// [`crop_v`] for the left and right edges (`croph:<f>`, "横向裁剪 / 填补").
+/// [`crop_v`] for the left and right edges (`croph:<f>` — the horizontal
+/// counterpart).
 #[must_use]
 pub fn crop_h(img: &Rgb8, f: f64, fill: [u8; 3]) -> Rgb8 {
     let cut = axis_cut(img.w, f);

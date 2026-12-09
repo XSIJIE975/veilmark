@@ -1,6 +1,8 @@
 # Development guide
 
-Everything needed to build, test, change and release VeilMark.
+Everything needed to build, test, change and release VeilMark. The
+contribution workflow — issues, pull requests, changesets, the ADR process —
+is in [CONTRIBUTING.md](../CONTRIBUTING.md); this guide is about the code.
 
 ## Prerequisites
 
@@ -38,7 +40,7 @@ package has **zero runtime dependencies** (esbuild/TypeScript are build-time).
 
 | Module | Responsibility | Notes |
 |---|---|---|
-| `dims.rs` | every size computation, checked | `MAX_PIXELS = 2²⁶`; `block_num = ⌊w/8⌋·⌊h/8⌋` |
+| `dims.rs` | every size computation, checked | `MAX_PIXELS = 2²⁶`; `block_num = ⌊W/8⌋·⌊H/8⌋` on the even-padded `W`, `H` |
 | `rng.rs` | MT19937 (legacy numpy seeding) | the stream layout is **part of the format** |
 | `color.rs` | BT.601 YUV on `f32` 0..255, U/V centred at 127.5 | exact inverse matrix |
 | `dwt.rs` | one-level orthonormal Haar, `dwt2_full` / `dwt2_ll` / `idwt2` | extraction skips detail bands |
@@ -63,7 +65,8 @@ package has **zero runtime dependencies** (esbuild/TypeScript are build-time).
    permutation in `watermarker.rs` changes what images decode; the same goes
    for the chip layout and envelope in `screen/mod.rs` and what screenshots
    decode. Bump `payload::VERSION`, update `docs/format.md`, and record an
-   ADR.
+   ADR — the process is in
+   [CONTRIBUTING.md](../CONTRIBUTING.md#architecture-decision-records).
 2. **Bit-exact determinism across platforms.** No `-C target-cpu=native` in
    anything that must agree with wasm; no fused operations we do not control;
    tests assert sequential == parallel byte for byte.
@@ -77,14 +80,13 @@ package has **zero runtime dependencies** (esbuild/TypeScript are build-time).
 ## Build and test
 
 ```console
-# native: unit + doc tests of every crate (138 today: 23 attacks, 94 core,
-# 9 recover, 6 CLI, 6 doc; 1 long-running test is ignored by default)
+# native: unit + doc tests of every crate (1 long-running test is ignored by default)
 cargo test --workspace --release
 
 # core only, with the parallel block path compiled and its identity test
 cargo test -p veilmark-core --features parallel
 
-# wasm: needs a test runner whose version matches the wasm-bindgen crate (5 tests)
+# wasm: needs a test runner whose version matches the wasm-bindgen crate
 cargo test -p veilmark-wasm --target wasm32-unknown-unknown
 # (.cargo/config.toml uses the bare `wasm-bindgen-test-runner`, so install the
 #  matching CLI first: cargo install wasm-bindgen-cli --version 0.2.130.
@@ -115,7 +117,7 @@ cd web && npm install && npm run build && npm test
 | wasm boundary | `crates/veilmark-wasm/tests/wasm.rs` | embed/extract in wasm, overflow rejection on wasm32, helper semantics |
 | Attacks | `veilmark-attacks` | JPEG PSNR at several qualities, resize/crop/pad invariants, determinism of seeded noise, rotate 90/180/360 |
 | Recovery | `veilmark-recover` | 10 seeded crop+scale cases ≤ 1 px, degenerate inputs, end-to-end watermark → crop+scale → restore → extract |
-| Package | `web/test/smoke.mjs` | CJS/ESM/IIFE/Worker surfaces, browser helpers' errors, bitmap packing, end-to-end logo round trip, `packScreenId` and the screen tile's payload limit (141 assertions) |
+| Package | `web/test/smoke.mjs` | CJS/ESM/IIFE/Worker surfaces, browser helpers' errors, bitmap packing, end-to-end logo round trip, `packScreenId` and the screen tile's payload limit |
 | CLI | CI job | gen → inspect → embed → extract → clean image rejected → attack → recover → robustness → sweep → bench → screen-tile → screen-extract → clean page rejected |
 
 The robustness **numbers** are not tests: they are produced by
@@ -141,7 +143,8 @@ try every class in ascending order, so old images stay decodable.
 
 ### Change the embedded format
 
-1. Write an ADR (`docs/adr/000N-*.md`) with the measurement that motivates it.
+1. Write an ADR (`docs/adr/NNNN-*.md`, from
+   [the template](adr/TEMPLATE.md)) with the measurement that motivates it.
 2. Bump `payload::VERSION`.
 3. Update `docs/format.md` (normative) — a third party must be able to write a
    decoder from it alone.
@@ -182,10 +185,11 @@ wasm32) and only engages above 8 192 blocks.
 | `web` | wasm build, `npm install && npm run build && npm test` |
 | `examples` | builds the package, checks the plain `<script>` example, builds all three Vite examples (catches SFC/TS and `.d.ts` drift) |
 | `cli` | full command-line round trip: gen → embed → extract → attack → recover → robustness → sweep → bench → screen-tile → screen-extract |
+| `release-scripts` | `npm test` at the root — the only place the publish script's version guards run before a real release |
 
 `.github/workflows/version.yml` (push to `main`) opens the changesets version
 PR; `.github/workflows/release.yml` (tag `v*`, or manual dispatch with a dry
-run by default) publishes to npm + crates.io. Operator steps and the required
+run by default) publishes to npm + crates.io. Maintainer steps and the required
 repository settings: [`docs/releasing.md`](releasing.md).
 
 ## Release checklist
@@ -199,7 +203,7 @@ Versions are managed by changesets; do not edit them by hand.
 4. `Version packages` opens a PR running `changeset version` +
    `scripts/sync-versions.mjs` (Cargo.toml, web/package.json, Cargo.lock).
    Review and merge it.
-5. Push the tag: `git tag v0.1.1 && git push origin v0.1.1`. `Release` builds,
+5. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. `Release` builds,
    tests, publishes to npm and crates.io in dependency order (idempotent) and
    creates the GitHub release.
 6. Rehearse with `DRY_RUN=1 node scripts/release.mjs` locally, or run the

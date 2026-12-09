@@ -2,7 +2,8 @@
 
 VeilMark hides a short identifier inside an image so that it can be read back
 later, after the image has been saved, re-compressed, cropped or scaled. It
-runs in the browser (WebAssembly, no server) and ships a CLI for forensics.
+runs in the browser (WebAssembly, no server) and ships a CLI for reading
+watermarks back.
 
 **What it is for:** marking images with an opaque id, so that a copy can be
 traced back to it.
@@ -46,7 +47,7 @@ The IIFE build works from `file://` because it fetches nothing.
 ### Command line
 
 ```console
-cargo install --path crates/veilmark-cli     # or download a release binary
+cargo install veilmark-cli                           # installs the `veilmark` binary
 
 veilmark embed   -i original.png -o marked.png \
   --payload "id-0000001|id-0001" --block-seed 1234 --payload-seed 5678
@@ -54,8 +55,9 @@ veilmark extract -i copy.png --block-seed 1234 --payload-seed 5678
 ```
 
 To mark **screenshots** of a page rather than files, the page repeats a
-hard-to-see tile instead (`screenTileBlob`), and the command is
-`veilmark screen-extract -i screenshot.jpg …`.
+hard-to-see tile instead (`screenTileBlob`); a screenshot is read back with
+`veilmark screen-extract -i screenshot.jpg …`, or in the browser with
+`screenProbeBlob`.
 
 ## The three rules
 
@@ -110,4 +112,9 @@ id back from a screenshot that was cropped, downscaled and JPEG-compressed.
 The id is packed with `packScreenId` (up to eight decimal digits). It reads
 only where the page is flat and light. Start in
 [embedding.md](embedding.md#whole-page-the-screen-watermark); what survives
-is in [limits.md](limits.md#screenshots-screen-watermark).
+is in [limits.md](limits.md#screenshots-the-screen-watermark).
+
+**Can it read a screenshot in the browser?** Yes, since 0.3.0:
+`screenProbeBlob` (and the canvas / image / URL wrappers) run the same
+reader as the CLI. A miss returns `detected: false` instead of throwing. The
+call is synchronous and can be slow, so put it in a Worker.

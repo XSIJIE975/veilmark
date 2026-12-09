@@ -1,20 +1,25 @@
 # veilmark (web)
 
-Blind image watermarking for the browser and Node, as a WebAssembly package with a
+Blind watermarking for the browser and Node, as a WebAssembly package with a
 framework-free JavaScript/TypeScript wrapper. Embed 1–256 bytes (an opaque id) into
 PNG/JPEG pixels; extract them later with the same two seeds —
-no original image needed. The heavy lifting is Rust ([`veilmark-core`](../crates/veilmark-core));
-this package is a zero-runtime-dependency JS layer around the wasm-bindgen build in `pkg/`.
+no original image needed. The heavy lifting is Rust
+([`veilmark-core`](https://github.com/XSIJIE975/veilmark/tree/main/crates/veilmark-core));
+this package is a zero-runtime-dependency JS layer around the wasm-bindgen build.
 
 - Works with Vite / webpack / Rollup (ESM), Node ≥ 18 (CommonJS), or a plain `<script>` tag (single file, wasm inlined).
 - Canvas, `Blob`, URL, `ImageBitmap` and `OffscreenCanvas` helpers, plus an off-main-thread **worker** API.
 - Same deterministic behaviour as the CLI: `standard` survives JPEG ≥ 32 on the test page, `light` ≈ 41.9 dB PSNR.
 - **Screen watermark**: one 256×256 tile to repeat over the viewport; every screenshot of the page then carries a four-byte id that can still be read after cropping, downscaling and JPEG compression. Build the tile with `screenTileBlob` / `screenTileRgba`, read a screenshot back with `screenProbeBlob` / `screenProbeRgba` (0.3.0).
 
+Full documentation lives in the repository: [user guide](https://github.com/XSIJIE975/veilmark/blob/main/docs/user/README.md),
+[integration guide](https://github.com/XSIJIE975/veilmark/blob/main/docs/integration.md),
+[security model](https://github.com/XSIJIE975/veilmark/blob/main/docs/security-model.md).
+
 ## Install
 
 ```bash
-npm i veilmark          # after `cd web && npm install && npm run build` in this repo
+npm install veilmark
 ```
 
 Requirements: WebAssembly + ES2020 (see [Browser compatibility](#browser-compatibility)); Node ≥ 18.
@@ -33,6 +38,8 @@ objectUrl = URL.createObjectURL(marked);        // show / download it
 
 const { text, confidence } = await extractBlob(marked, wm);                   // 'id-0000001'
 ```
+
+The seeds are not passwords: they ship with your client code. Use an opaque id as the payload, never personal data.
 
 Raw pixels work too, and are synchronous:
 
@@ -98,7 +105,7 @@ translucent overlay would only cover the page), `background-size: 256px` anchors
 pixels, `pixelated` keeps browser zoom and high-density displays from inventing grey levels.
 The tile must stay a PNG. It is hard to make out on flat, light backgrounds and carries no
 signal anywhere else. What survives is tabulated in
-[`docs/robustness.md`](../docs/robustness.md#screen-watermark-whole-page).
+[docs/robustness.md](https://github.com/XSIJIE975/veilmark/blob/main/docs/robustness.md#screen-watermark-whole-page).
 
 Read a screenshot back with the same reader as the CLI (`veilmark screen-extract`):
 
@@ -124,11 +131,11 @@ that was resized after capture — or any miss with an unknown period — runs t
 (≈ 400 folds) and can take tens of seconds, whatever the screenshot size. Sizes are capped
 at 2²⁴ pixels (`SCREEN_MAX_PIXELS`), periods at 96–768 px
 (`SCREEN_MIN_TILE_PX` / `SCREEN_MAX_TILE_PX`). Measurements:
-[`docs/adr/0005-screen-reader-in-wasm.md`](../docs/adr/0005-screen-reader-in-wasm.md).
+[ADR-0005](https://github.com/XSIJIE975/veilmark/blob/main/docs/adr/0005-screen-reader-in-wasm.md).
 
 ## Workers
 
-Embedding 1080p takes ~150 ms on the main thread; move it to a worker to keep the UI responsive.
+Embedding 1080p takes ~100 ms on the main thread; move it to a worker to keep the UI responsive.
 
 ```ts
 import { init, createWorker, embedInWorker, extractInWorker, imageDataToRgba } from 'veilmark';
@@ -245,15 +252,17 @@ The runtime itself does not use `Symbol.dispose`.
 
 ## 中文速览
 
-`veilmark` 是 Rust 盲水印核心的 WebAssembly 封装（零运行时依赖），支持三种接入方式：**ESM 打包器**（`import { init, createVeilMark, embedBlob } from 'veilmark'`，`init()` 默认用 `new URL('./veilmark_wasm_bg.wasm', import.meta.url)` 加载 wasm）、**CommonJS**（Node ≥ 18，`init()` 直接从磁盘读取 wasm，无需任何配置）和 **传统 `<script>` 标签**（`dist/veilmark.iife.js` 单文件，wasm 以 base64 内联，加载即初始化，`file://` 可直接打开，全局变量 `window.VeilMark`）。
+`veilmark` 是 Rust 盲水印核心的 WebAssembly 封装（零运行时依赖），支持三种接入方式：**ESM 打包器**（`import { init, createVeilMark, embedBlob } from 'veilmark'`，`init()` 默认用 `new URL('./veilmark_wasm_bg.wasm', import.meta.url)` 加载 wasm）、**CommonJS**（Node ≥ 18，`init()` 直接从磁盘读取 wasm，无需任何配置）和**传统 `<script>` 标签**（`dist/veilmark.iife.js` 单文件，wasm 以 base64 内联，加载即初始化，`file://` 可直接打开，全局变量 `window.VeilMark`）。
 
 **整页水印**：`screenTileBlob(packScreenId('123456'), seeds)` 生成一张 256×256 的 PNG 瓦片，按上面的样式平铺在整个视口上（`mix-blend-mode: multiply` 把瓦片乘进像素、`background-size: 256px` 锚定 CSS 像素、`image-rendering: pixelated`、`pointer-events: none`、最高 `z-index`）。瓦片只有 1–2 个灰阶深，在平坦浅色底上很难看出来；整张截图被裁切、缩小、JPEG 压缩后，都能用 `veilmark screen-extract` 或浏览器端的 `screenProbeBlob` / `screenProbeRgba` 读回 4 字节 ID（同一个读取器；未命中返回 `detected = false` 与诊断字段，不抛错）。载荷最多 4 字节：`packScreenId` 接受 1–8 位十进制数字、每字节两位；文本请用图片水印。
 
 常用 API：`createVeilMark({ blockSeed, payloadSeed, strength })` 创建引擎（`strength` 可选 `light / standard / strong` 或自定义 `{ d1, d2 }`）；`embedCanvas / extractCanvas` 就地处理 canvas，`embedBlob / extractBlob` 处理图片文件（默认输出 PNG，可指定 JPEG 与质量），`embedUrl / extractUrl` 通过 `fetch(..., { mode: 'cors' })` 取图；大图建议用 `createWorker()` + `embedInWorker / extractInWorker` 在 Worker 中处理（默认 transfer 像素缓冲区，零拷贝但会 detach 输入）。错误以 `Error` 抛出，`message` 以稳定错误码开头（`E_NOT_DETECTED` 未检测到水印 / 密钥不符，`E_IMAGE_TOO_SMALL` 图片过小，`E_PAYLOAD` 载荷超长，`E_BUFFER_LENGTH` 缓冲区长度不符，`E_STRENGTH` 强度参数非法等），可用 `getErrorCode(err)` 取码。
 
-注意事项：跨域图片必须加 `crossorigin="anonymous"` 且服务端返回 CORS 头，否则 canvas 被污染无法读取像素；CSP 需放行 `script-src 'wasm-unsafe-eval'`（内联 Worker 还需 `worker-src blob:``）；载荷 1–256 字节，320×240 图片最多 64 字节，最小约 128×128；`standard` 强度在测试页上可抗 JPEG ≥ 32。
+注意事项：跨域图片必须加 `crossorigin="anonymous"` 且服务端返回 CORS 头，否则 canvas 被污染无法读取像素；CSP 需放行 `script-src 'wasm-unsafe-eval'`（内联 Worker 还需 `worker-src blob:`）；载荷 1–256 字节，320×240 图片最多 64 字节，最小约 128×128；`standard` 强度在测试页上可抗 JPEG ≥ 32。
 
-## Development
+## Contributing
+
+The package is built from `web/src` with esbuild; `pkg/` is generated by `wasm-pack` (`scripts/build-wasm.sh`) and never modified by hand.
 
 ```bash
 cd web
@@ -262,8 +271,4 @@ npm run build          # → dist/ (index.mjs, index.cjs, worker.mjs, veilmark.i
 npm test               # Node smoke test across all formats + worker protocol + type-level consumer test
 ```
 
-- `test/iife.html` — open from disk; canvas → embed → extract with the IIFE build.
-- `test/browser.html` — serve `web/` over http and open it for a full in-browser check (helpers, both worker forms); results in `window.__check`.
-- `../examples/` — `vanilla-script-tag`, `vite-vue`, `vite-react`, `worker-demo`.
-
-`pkg/` is generated by `wasm-pack` (`scripts/build-wasm.sh`) and is never modified by this package.
+Issues, pull requests and the full development guide: [XSIJIE975/veilmark](https://github.com/XSIJIE975/veilmark) · [CONTRIBUTING.md](https://github.com/XSIJIE975/veilmark/blob/main/CONTRIBUTING.md) · MIT license.

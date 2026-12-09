@@ -32,18 +32,17 @@ pub enum Attack {
     /// `resize:<s>` — scale by `s` (`0.6` shrinks, `2` grows).
     Resize(f64),
     /// `crop:<f>` — cut an `f` fraction off every side, then pad back to the
-    /// original size on white at the original position ("screenshot with
-    /// known crop parameters").
+    /// original size on white at the original position (a crop whose
+    /// parameters are known).
     Crop(f64),
     /// `cropv:<f>` — cut `f` off the top and bottom only, pad back (the
-    /// original's "纵向裁剪 + 填补").
+    /// original project's vertical crop plus padding).
     CropV(f64),
     /// `croph:<f>` — cut `f` off the left and right only, pad back.
     CropH(f64),
     /// `croponly:<f>` — cut an `f` fraction off every side and keep only the
-    /// remaining region (what a screenshot of that region looks like). This
-    /// is the geometric attack `veilmark-recover` can undo against the
-    /// original image.
+    /// remaining region. This is the geometric attack `veilmark-recover` can
+    /// undo against the original image.
     CropOnly(f64),
     /// `cropshift:<k>` — like `crop:0.1`, but the crop starts `k` pixels
     /// further right and down and is padded back at the *unshifted* position,

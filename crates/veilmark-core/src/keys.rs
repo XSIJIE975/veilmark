@@ -11,7 +11,8 @@
 /// * `payload_seed` derives the permutation that interleaves the coded bits
 ///   across the image.
 ///
-/// Embedder and extractor must agree on both (and on [`crate::Strength`]).
+/// Embedder and extractor must agree on both. [`crate::Strength`] is not a
+/// key: a different setting may still decode, with lower confidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Keys {
     /// Seed for the per-block parameters.

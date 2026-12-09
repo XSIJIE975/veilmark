@@ -104,8 +104,8 @@ survives little. Prefer 16×16–24×24 (7.5×–3.3× repetition).
 The original Python project accepts larger logos (for example 128×128) because
 it has no error correction. VeilMark trades that capacity for a checksum and a
 convolutional code: a wrong bit means "not detected" instead of a corrupted
-logo. If you need bigger logos, use a bigger image — 128×128 needs at least
-1456×1456.
+logo. A 128×128 bitmap is 2 048 bytes, above the 256-byte payload cap, so no
+image size can hold it: use a small logo or a crop of one.
 
 ## Security boundaries
 
@@ -131,10 +131,14 @@ Practical guidance:
 
 ## Performance
 
+One captured run on the current build (Node 24 for the wasm row, a 16-thread
+machine for the CLI); your numbers will differ.
+
 | Where | 640×480 | 1920×1080 |
 |---|---|---|
-| Browser (wasm, one thread) | ~10 ms embed | ~150 ms embed, ~75 ms extract |
-| Native CLI (16 threads) | 20–30 ms | 50–60 ms |
+| Browser (wasm, one thread) | ~17 ms embed, ~12 ms extract | ~100 ms embed, ~70 ms extract |
+| Native CLI (16 threads) | ~21 ms embed, ~14 ms extract | ~84 ms embed, ~37 ms extract |
 | wasm payload size | — | ~78 KB gzipped |
 
-1080p and above: embed in a Worker so the UI thread stays responsive.
+Measure your own with `veilmark bench -i image.png`. 1080p and above: embed in
+a Worker so the UI thread stays responsive.

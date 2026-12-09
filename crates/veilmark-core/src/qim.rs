@@ -10,8 +10,9 @@
 //!
 //! `δ ∈ [0, d)` is a secret per-block offset (the *dither*). Without it the
 //! lattice is the same in every block and a JPEG quantiser grid can align
-//! with it globally — the "dead zone" where a whole image flips 40 % of its
-//! bits at one quality setting and recovers at a lower one. With the dither
+//! with it globally — the "dead zone" where a whole image loses a fifth of
+//! its bits at one quality setting while the neighbouring ones stay near
+//! zero. With the dither
 //! every block sits at a different phase, so the attack produces independent
 //! per-block errors that averaging and the convolutional code can absorb.
 

@@ -1,6 +1,6 @@
 [package]
 name = "veilmark-cli"
-description = "Command-line forensics tool: embed, extract, inspect, bench, attack, recover, robustness matrix; render the screen tile and read page screenshots"
+description = "Command-line reader and measurement tool: embed, extract, inspect, bench, attack, recover, robustness matrix; render the screen tile and read page screenshots"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

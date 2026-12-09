@@ -2,6 +2,8 @@
 
 - **Status**: accepted
 - **Date**: 2026-12-01
+- **Amended**: 2026-12-09 — the motivating figure in the context was replaced
+  with the measurement in the evidence table below; the decision is unchanged.
 
 ## Context
 
@@ -10,15 +12,16 @@ VeilMark re-implements the DWT-DCT-SVD blind watermark of
 
 1. **Bit-compatible** with the Python project: raw payload bits, no error
    correction, no integrity check, a shared lattice in every block.
-2. **A new format** that fixes the two production gaps found while porting:
+2. **A new format** that fixes the two gaps found while porting:
    (a) one wrong bit destroys the whole payload; (b) the shared lattice has
-   *dead zones* — JPEG quality 30 flipped 40 % of all bits on the test image
-   while quality 25 recovered it.
+   *dead zones* — the plain lattice loses ≈ 22 % of its coded bits at JPEG
+   q32 and q36 on the test image while the neighbouring qualities sit near
+   1 %, so those settings fail and the ones around them pass (see the
+   evidence below).
 
-A "dual profile" (both formats) was considered and rejected by the project
-owner: the frontend is the only embedder, there is no installed base of
-Python-extracted images to stay compatible with, and a second format doubles
-the test matrix for no user-visible benefit.
+A "dual profile" (both formats) was considered and rejected: there is no
+installed base of Python-extracted images to stay compatible with, and a
+second format doubles the test matrix for no user-visible benefit.
 
 ## Decision
 
@@ -41,7 +44,10 @@ what the dither buys.
 
 ## Evidence (640×480 document image, 18-byte payload, standard strength)
 
-Coded-bit error rate before decoding, measured with `veilmark sweep`:
+Coded-bit error rate before decoding, measured with
+`veilmark sweep --block-seed 1234 --payload-seed 5678`. The seeds change which
+qualities land in a dead zone, so these rows differ from the ones in
+`docs/robustness.md`, which use the CLI's default seeds:
 
 | JPEG q | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 44 |
 |---|---|---|---|---|---|---|---|---|

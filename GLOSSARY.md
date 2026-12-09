@@ -85,7 +85,8 @@ offsets. *Not* a password: it lives in client code.
 across the image. *Not* a password.
 
 **Strength** — The lattice step sizes. Larger ⇒ more robust, more visible.
-Not secret; embedder and extractor must agree.
+Not a key: embedder and extractor should agree, but a different setting may
+still decode, with lower confidence.
 
 ## Attacks and recovery
 
@@ -110,10 +111,10 @@ produces. A frontend policy, not an algorithm.
 
 **Local watermark** — Policy that watermarks a specific asset or region.
 
-**Region of interest (ROI)** — *Concept only; no API yet.* A rectangular
-subset of blocks that would carry the payload instead of the whole image.
-Fewer repeats ⇒ less robust; it would let different regions carry different
-identifiers. `docs/integration.md` describes the current whole-image policy.
+**Region of interest (ROI)** — *Out of scope.* A rectangular subset of blocks
+that would carry the payload instead of the whole image. Fewer repeats ⇒
+less robust. VeilMark watermarks whole images and whole pages only;
+`docs/integration.md` describes the whole-image policy.
 
 **Coverage policy** — The frontend rule deciding *which* images to watermark
 and with which payload.

@@ -13,10 +13,10 @@
 //! ```
 //!
 //! For the *screen* watermark — an id hidden in a whole page rather than in
-//! one image — the page repeats [`screenTileRgba`](crate::screenTileRgba) over
+//! one image — the page repeats [`screenTileRgba`](crate::screen_tile_rgba) over
 //! the viewport, and a screenshot is read back with
-//! [`screenProbeRgba`](crate::screenProbeRgba) (or
-//! [`screenExtractRgba`](crate::screenExtractRgba) when a miss should throw).
+//! [`screenProbeRgba`](crate::screen_probe_rgba) (or
+//! [`screenExtractRgba`](crate::screen_extract_rgba) when a miss should throw).
 //!
 //! Errors surface as `Error` objects whose message starts with a stable
 //! code (`E_NOT_DETECTED`, `E_IMAGE_TOO_SMALL`, …) followed by a colon and

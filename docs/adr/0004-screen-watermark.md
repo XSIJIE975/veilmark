@@ -2,6 +2,8 @@
 
 - **Status**: accepted; decision 3 superseded by [ADR-0005](0005-screen-reader-in-wasm.md)
 - **Date**: 2026-12-04
+- **Amended**: 2026-12-09 — requirement 2 and the note on visibility were
+  reworded; the measurements are unchanged.
 
 ## Context
 
@@ -11,7 +13,7 @@ cropped, downscaled and JPEG-compressed. Three requirements come with it:
 
 1. the mark must cover the entire page, so that *any* screenshot of it
    carries the id;
-2. it must be invisible, and must cost the page no frame time;
+2. it must be hard to see, and must cost the page no frame time;
 3. it must survive cropping, downscaling and JPEG compression.
 
 The image watermark cannot do this. It is written on a fixed 4×4 grid and
@@ -27,9 +29,9 @@ The candidates for a replacement, measured in Chrome on a 1796×1112 page:
 | Design | ΔE2000 | Verdict |
 |---|---|---|
 | QIM tile over a darkened host | 2.33 between neighbouring blocks | Visible at a glance; one aligned tile only |
-| One-level chips: half of the 8-px chips one level darker | 0.20 per step | Invisible; erased whole by JPEG q58–60 and q65–67 on white |
-| One-level chips, dark chips two levels deep | 0.49 per step, on 4 % of neighbouring pixel pairs | Clearly visible by eye |
-| One-level chips + two tinted cells | 0.20 per one-level step; 0.49 on the 24 % of white pixels that lie two levels down | Hard to see by the ΔE2000 measure; survives every JPEG quality from 50 to 95; 1:1 crops still await a verdict by eye |
+| One-level chips: half of the 8-px chips one level darker | 0.20 per step | Hard to see; erased whole by JPEG q58–60 and q65–67 on white |
+| One-level chips, dark chips two levels deep | 0.49 per step, on 4 % of neighbouring pixel pairs | Clearly visible |
+| One-level chips + two tinted cells | 0.20 per one-level step; 0.49 on the 24 % of white pixels that lie two levels down | Hard to see by the ΔE2000 measure; survives every JPEG quality from 50 to 95 |
 
 ## Decision
 
@@ -102,9 +104,10 @@ coloured pixels the three channels round independently: 0.8–4.5 % of a
 region's pixels differ in one channel by one level, an exact-Lab chroma
 change |ΔC*| of 0.00–0.01 at the median, 0.05–0.47 at the 99th percentile
 and 0.79 at most.
-Visibility thresholds are personal, so the acceptance artefact is a set of
-1:1 crops of these captures, judged by eye — still to be judged when this
-was written.
+Visibility thresholds are personal: a one- or two-level step may be below
+one viewer's threshold and visible to another. The numbers above are what the
+project can state; whether the tile is acceptable is judged by eye, on 1:1
+captures of a page that uses it, by whoever integrates it.
 
 **Robustness.** `docs/robustness.md` → *Screen watermark*. In the same
 captures, every whole-page screenshot decoded from PNG down to JPEG q50 at

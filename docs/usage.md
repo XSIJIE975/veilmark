@@ -1,8 +1,8 @@
 # Usage guide
 
 Three things: **embedding** an image watermark (browser, via wasm), marking
-a whole **page** (the screen watermark), and **reading** either back (CLI,
-for forensics — or, for a page screenshot, the browser reader below). All can
+a whole **page** (the screen watermark), and **reading** either back (with
+the CLI, or — for a page screenshot — the browser reader below). All can
 also be driven from the Rust API.
 
 ## Parameters
@@ -14,7 +14,7 @@ watermark back.
 |---|---|---|---|
 | `blockSeed` / `block_seed` | u32, integer in `[0, 2³²−1]` | — (required) | Key that derives, per 4×4 block, the shuffle of the 16 DCT coefficients and the two dither offsets. |
 | `payloadSeed` / `payload_seed` | u32, same range | — (required) | Key that derives the permutation scattering the coded bits across the image. |
-| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM lattice steps. Bigger = more robust, more visible. **Not a secret**, but both sides must agree. Presets: light 28/16 (41.9 dB), standard 36/20 (40.1 dB, survives JPEG ≥ 32), strong 48/28 (37.3 dB, ≥ 24). Custom: `d1 ≥ 8`, `4 ≤ d2 ≤ d1`. |
+| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM lattice steps. Bigger = more robust, more visible. **Not a key**: both sides should agree, though another setting may still decode with lower confidence. Presets: light 28/16 (41.9 dB), standard 36/20 (40.1 dB, survives JPEG ≥ 32), strong 48/28 (37.3 dB, ≥ 24). Custom: `d1 ≥ 8`, `4 ≤ d2 ≤ d1`. |
 | `payload` | `string` (UTF-8) or `Uint8Array` | — | 1…256 **bytes**. A string is encoded as UTF-8, so a Chinese character costs 3 bytes. For a bitmap see below. |
 | `width`, `height` | integer > 0 | — | Pixels. The buffer must be RGBA (`width*height*4`). Caps: 2²⁶ pixels, and the image must be big enough for the payload class. |
 | `wasmUrl` (init) | URL / bytes / Module | bundled file | Where to load the wasm from; only needed for exotic hosting. |
@@ -57,7 +57,7 @@ const marked = await embedBlob(file, wm, 'id-0000001|id-000000000');
 const result = await extractBlob(marked, wm);
 result.text;        // 'id-0000001|id-000000000' (string | undefined)
 result.payload;     // the same bytes
-result.confidence;  // 0…1, put it in the forensic record
+result.confidence;  // 0…1, record it with the payload
 ```
 
 Limits: 1…256 **bytes** of UTF-8. Longer values need hashing or splitting
@@ -282,8 +282,8 @@ stderr. Exit codes: `0` detected, `3` not detected (unless `--allow-miss`),
 clean miss).
 
 `--best-effort` prints the strongest class even when the CRC fails, with
-`crc=false` and an explicit warning. This is for damaged images and for
-"show me something" triage; a clean image also yields bytes, so the exit
+`crc=false` and an explicit warning. This is for damaged images and for a
+quick "is there anything left?" check; a clean image also yields bytes, so the exit
 status stays `3` and the payload must not be recorded as a detection.
 
 ### screen-tile
@@ -312,7 +312,7 @@ $ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 567
 pilot_z=21.40 tile_px=384.00 flat=0.590 folds=3 (511 ms) confidence=0.420 origin=(0,0) ber=0.0000
 ```
 
-The second line (stderr) is the forensic record: `tile_px` is the tile
+The second line (stderr) is the record of the read: `tile_px` is the tile
 period the screenshot was read at, `flat` the fraction of it that was flat
 and light enough to read, `folds` how many periods were tried.
 
@@ -325,7 +325,8 @@ and light enough to read, `folds` how many periods were tried.
   `ber_estimate`; always `confidence`, `pilot_z`, `tile_px`, `flat_coverage`
   and `folds`, which say what was searched when nothing decoded.
 
-Limits: the screenshot may be at most 4096×4096 and its tile period must lie
+Limits: the screenshot may hold at most 2²⁴ pixels (≈ 4096²; a side may be
+wider) and its tile period must lie
 between 96 and 768 px — a tile shown at 0.375× to 3× its CSS size.
 
 ### attack
@@ -337,10 +338,12 @@ veilmark attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.
 
 Specs: `jpeg:<q>`, `resize:<s>`, `crop:<f>` (cut `f` off each side **and pad
 back**, i.e. known-parameter restoration), `cropv:<f>` / `croph:<f>` (cut top
-and bottom / left and right only, pad back — the original's 纵向/横向裁剪),
+and bottom / left and right only, pad back — the original project's vertical /
+horizontal crop),
 `croponly:<f>` (cut away — the shape `recover` undoes), `cropshift:<k>` (crop
 shifted by `k` px, padded at the original position), `brightness:<r>`,
 `salt:<r>`, `occlude:<f>`, `rotate:<deg>`.
+
 With `--original`, crop/scale attacks are undone by template matching first; a
 low NCC (< 0.50) prints a warning.
 
@@ -397,7 +400,7 @@ veilmark gen -o original.png --size 640x480         # synthetic test page
 | `E_PAYLOAD` from `screenTileRgba` / `screen-tile` | The screen tile carries at most 4 bytes | Pack the id (`packScreenId`, `hex:`), or use the image watermark for text |
 | `E_NOT_DETECTED` from `screen-extract`, `flat` < 0.2 | Too little flat, light background in the screenshot | Nothing to read: such a page cannot carry the screen watermark |
 | `E_NOT_DETECTED` from `screen-extract` / `screenProbe*`, `pilot_z` ≈ 4–5 | Inconclusive: a damaged watermark and the noise maximum of a full search (wrong keys) both look like this | Verify the seeds first; pass `--tile-px` / `tilePx` if the scale is known; otherwise it is beyond the envelope (`docs/robustness.md`) |
-| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE` from `screen-extract` or `screenProbe*` | `--tile-px` / `tilePx` outside 96..=768, or a screenshot over 4096×4096 | Fix the period; downscale the screenshot first — the reader finds the new period |
+| `E_TILE_PERIOD` / `E_IMAGE_TOO_LARGE` from `screen-extract` or `screenProbe*` | `--tile-px` / `tilePx` outside 96..=768, or a screenshot over 2²⁴ pixels | Fix the period; downscale the screenshot first — the reader finds the new period |
 | Extract works after PNG, fails after JPEG 20 | Below the quality floor | Export PNG, or raise strength |
 | Extract fails after crop/scale | Grid is position-keyed | `veilmark recover --original …` (needs ≥ ~60 % of the area) |
 | Browser: canvas is blank / `SecurityError` | Cross-origin image without CORS | `crossorigin="anonymous"` + CORS header |

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://github.com/XSIJIE975/veilmark/blob/main/docs/user/README.md
+    about: Quickstart, integration recipes, how to read a watermark back, and the limits — check these first.
+  - name: 中文文档
+    url: https://github.com/XSIJIE975/veilmark/blob/main/docs/zh/user/README.md
+    about: 中文用户指南与接入说明。
