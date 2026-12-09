@@ -39,12 +39,14 @@ pixel out ◄── YUV ◄── inverse DWT ◄── inverse DCT ◄──┘
 | Browser | `veilmark-wasm` → `veilmark` npm package (ESM / CJS / single-file IIFE / Worker) |
 | Forensics | `veilmark` CLI: `embed`, `extract`, `screen-tile`, `screen-extract`, `attack`, `robustness`, `recover`, `bench`, `inspect`, `sweep`, `gen` |
 | Performance (Node 24, single thread) | 1920×1080: embed ≈ 150 ms, extract ≈ 75 ms; 320×240: 11 ms / 5 ms |
-| wasm size | ≈ 124 KB raw, ≈ 58 KB gzip |
+| wasm size | ≈ 180 KB raw, ≈ 78 KB gzip |
 
 ## Embedding in a frontend
 
-The frontend **embeds only**. There is nothing to configure on a server; the
-seeds travel with your application configuration.
+The frontend **embeds** image watermarks; the CLI is the authoritative
+reader. A **screenshot** of a page can also be read in the browser with
+`screenProbeBlob` (see *Screen watermark* below). Nothing to configure on the
+server; the seeds travel with your application configuration.
 
 ### Bundler projects (Vite, webpack, Rollup, Vue, React, Svelte, …)
 
@@ -132,6 +134,32 @@ document.body.append(overlay);
 The tile carries an **id of at most four bytes** (`packScreenId`: up to eight
 decimal digits, two per byte) — text needs the image watermark. It reads on
 flat, light background only; `docs/robustness.md` has what survives what.
+
+Read a screenshot back in the browser with the same `ScreenReader` as the CLI
+(`canvas` / `image` / `url` wrappers exist too):
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+if (read.detected) {
+  read.payloadHex;   // '00123456' — display it as-is
+  read.tilePx;       // 256, 384, 512 … the period found
+  read.pilotZ;       // > 8 clean, ≈ 4 damaged
+} else {
+  read.flatCoverage; // how much of the page was readable
+  read.tried;        // why nothing decoded: every period folded
+}
+```
+
+A miss is **not** an error. Pass `tilePx: 256 × scale` when the scale is known
+(`384` at 1.5×, `512` at 2×) to skip the search. The call is synchronous and
+cannot be interrupted inside wasm: run it in a Worker and cancel by
+terminating it. With an unknown period, a screenshot that was **resized**
+after capture — or any miss — runs the full search (about 400 folds) and can
+take tens of seconds (15–27 s measured in Chrome for 1536×864–1920×1080);
+native device ratios that hit are close to the known path. Details and
+measurements: `docs/adr/0005-screen-reader-in-wasm.md`.
 
 ## Extraction and forensics (CLI)
 

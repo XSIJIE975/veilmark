@@ -15,6 +15,13 @@ image from another. It is not access control, not encryption, not DRM.
 | The seeds are read out of the client bundle | **Yes, anyone can.** Seeds in the browser are white-box. |
 | Tying an image to one recipient on the strength of the watermark alone | Only together with server-side records of what each payload stands for and when it was issued, and a documented extraction procedure. |
 
+Since 0.3.0 the **screen reader is also in the wasm package**, so a page can
+read a screenshot locally (`screenProbeBlob`). This does not change the threat
+model: the seeds and the tile format already live in the page, so anyone who
+can run it can build a tile or read one. The browser reader only removes a
+round-trip to the CLI; the payload is still an opaque id, never a secret, and
+the CLI remains the authoritative forensic tool.
+
 ## What it does not do
 
 - It does **not** stop anyone from reading, copying or sharing the image.

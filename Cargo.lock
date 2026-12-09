@@ -538,6 +538,7 @@ name = "veilmark-wasm"
 version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
+ "js-sys",
  "veilmark-core",
  "wasm-bindgen",
  "wasm-bindgen-test",

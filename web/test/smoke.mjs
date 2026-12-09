@@ -67,6 +67,25 @@ function makeImage(width, height) {
   return rgba;
 }
 
+/** A white page with the screen tile nearest-neighbour scaled to `period` px and repeated. */
+function screenShot(tile, width, height, period) {
+  const rgba = new Uint8Array(width * height * 4);
+  const scale = 256 / period;
+  for (let y = 0; y < height; y++) {
+    const ty = Math.floor((y + 0.5) * scale) % 256;
+    for (let x = 0; x < width; x++) {
+      const tx = Math.floor((x + 0.5) * scale) % 256;
+      const src = (ty * 256 + tx) * 4;
+      const dst = (y * width + x) * 4;
+      rgba[dst] = tile[src];
+      rgba[dst + 1] = tile[src + 1];
+      rgba[dst + 2] = tile[src + 2];
+      rgba[dst + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
 const W = 320;
 const H = 240;
 const TEXT = 'id-0000001';
@@ -497,6 +516,88 @@ server.close();
     0,
   );
   for (const key of ['packScreenId', 'screenTileRgba', 'screenTileImageData', 'screenTileBlob']) {
+    check(`IIFE exposes ${key}`, typeof VeilMark[key] === 'function');
+  }
+
+  // --- reading a screenshot (screen watermark) ---------------------------
+  const shot = screenShot(tile, 1024, 768, 256);
+  const read = cjs.screenProbeRgba(shot, 1024, 768, seeds);
+  equal('screenProbeRgba: detected', read.detected, true);
+  equal('screenProbeRgba: payloadHex', read.payloadHex, '00123456');
+  equal('screenProbeRgba: payload bytes', Array.from(read.payload), [0x00, 0x12, 0x34, 0x56]);
+  check('screenProbeRgba: payload is a Uint8Array', read.payload instanceof Uint8Array);
+  check('screenProbeRgba: tilePx ≈ 256', Math.abs(read.tilePx - 256) < 0.5, String(read.tilePx));
+  equal('screenProbeRgba: origin', read.origin, [0, 0]);
+  check('screenProbeRgba: pilotZ > 8', read.pilotZ > 8, read.pilotZ.toFixed(2));
+  check('screenProbeRgba: flatCoverage ≈ 1', read.flatCoverage > 0.9, read.flatCoverage.toFixed(3));
+  equal('screenProbeRgba: berEstimate 0', read.berEstimate, 0);
+  check('screenProbeRgba: confidence is a number', typeof read.confidence === 'number' && read.confidence > 0);
+  check('screenProbeRgba: tried lists the folded periods', Array.isArray(read.tried) && read.tried.length > 0);
+  check('screenProbeRgba: text is the payload as UTF-8', typeof read.text === 'string' && read.text.length === 4);
+
+  const at = cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, tilePx: 256 });
+  equal('screenProbeRgba: known tilePx reads the same payload', at.payloadHex, '00123456');
+  equal('screenProbeRgba: known tilePx is reported back', at.tilePx, 256);
+  check('screenProbeRgba: known tilePx folds exactly once', at.tried.length === 1, String(at.tried.length));
+
+  const scaled = screenShot(tile, 1536, 1152, 384);
+  const readScaled = cjs.screenProbeRgba(scaled, 1536, 1152, seeds);
+  equal('screenProbeRgba: 1.5× screenshot payload', readScaled.payloadHex, '00123456');
+  check('screenProbeRgba: 1.5× screenshot period ≈ 384', Math.abs(readScaled.tilePx - 384) < 0.5, String(readScaled.tilePx));
+
+  // Known period keeps this miss off the (slow) full search; the white page
+  // below is the one case that exercises it.
+  const wrong = cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, blockSeed: seeds.blockSeed + 1, tilePx: 256 });
+  equal('screenProbeRgba: wrong keys detect nothing', wrong.detected, false);
+  equal('screenProbeRgba: miss payloadHex is empty', wrong.payloadHex, '');
+  equal('screenProbeRgba: miss payload is empty', wrong.payload.length, 0);
+  equal('screenProbeRgba: miss text is null', wrong.text, null);
+  equal('screenProbeRgba: miss origin is null', wrong.origin, null);
+  equal('screenProbeRgba: miss berEstimate is null', wrong.berEstimate, null);
+
+  const white = new Uint8Array(512 * 384 * 4).fill(255);
+  const blank = cjs.screenProbeRgba(white, 512, 384, seeds);
+  equal('screenProbeRgba: plain white page detects nothing', blank.detected, false);
+  check('screenProbeRgba: plain white page is flat', blank.flatCoverage > 0.9, blank.flatCoverage.toFixed(3));
+  check('screenProbeRgba: plain white page has no pilot lock', blank.pilotZ < 8, blank.pilotZ.toFixed(2));
+  check('screenProbeRgba: a miss still lists what was tried', blank.tried.length > 0);
+
+  await assertRejects('screenProbeRgba: zero dims -> E_EMPTY_IMAGE', () => cjs.screenProbeRgba(new Uint8Array(0), 0, 0, seeds), /^E_EMPTY_IMAGE:/);
+  await assertRejects('screenProbeRgba: wrong buffer length -> E_BUFFER_LENGTH', () => cjs.screenProbeRgba(new Uint8Array(100), 10, 10, seeds), /^E_BUFFER_LENGTH:/);
+  await assertRejects('screenProbeRgba: over 2^24 pixels -> E_IMAGE_TOO_LARGE', () => cjs.screenProbeRgba(new Uint8Array(0), 4096, 4097, seeds), /^E_IMAGE_TOO_LARGE:/);
+  await assertRejects('screenProbeRgba: tilePx 50 -> E_TILE_PERIOD', () => cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, tilePx: 50 }), /^E_TILE_PERIOD:/);
+  await assertRejects('screenProbeRgba: tilePx NaN -> E_TILE_PERIOD', () => cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, tilePx: Number.NaN }), /^E_TILE_PERIOD:/);
+  await assertRejects(
+    'screenProbeRgba: tilePx as a string -> E_TILE_PERIOD naming the value',
+    () => cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, tilePx: '256' }),
+    /^E_TILE_PERIOD: tilePx must be a finite number in 96\.\.=768 px, got "256"/,
+  );
+  equal(
+    'screenProbeRgba: tilePx null means "not given" (auto-search)',
+    cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, tilePx: null }).payloadHex,
+    '00123456',
+  );
+  await assertRejects('screenProbeRgba: bad seed -> RangeError', () => cjs.screenProbeRgba(shot, 1024, 768, { ...seeds, blockSeed: 1.5 }), /blockSeed must be an integer/);
+
+  equal('screenExtractRgba: hit', cjs.screenExtractRgba(shot, 1024, 768, seeds).payloadHex, '00123456');
+  await assertRejects('screenExtractRgba: miss -> E_NOT_DETECTED', () => cjs.screenExtractRgba(white, 512, 384, seeds), /^E_NOT_DETECTED:/);
+
+  await assertRejects('screenProbeBlob outside a browser -> clear error', () => cjs.screenProbeBlob(new Blob(), seeds), /needs a browser canvas/);
+  await assertRejects('screenExtractBlob outside a browser -> clear error', () => cjs.screenExtractBlob(new Blob(), seeds), /needs a browser canvas/);
+  await assertRejects('screenProbeCanvas outside a browser -> clear error', () => cjs.screenProbeCanvas({}, seeds), /needs a browser canvas/);
+  await assertRejects('screenProbeImage outside a browser -> clear error', () => cjs.screenProbeImage({}, seeds), /needs a browser canvas/);
+  await assertRejects('screenProbeUrl outside a browser -> clear error', () => cjs.screenProbeUrl('/x.png', seeds), /needs a browser canvas/);
+  equal(
+    'SCREEN_MIN_TILE_PX / SCREEN_MAX_TILE_PX / SCREEN_MAX_PIXELS',
+    [cjs.SCREEN_MIN_TILE_PX, cjs.SCREEN_MAX_TILE_PX, cjs.SCREEN_MAX_PIXELS],
+    [96, 768, 1 << 24],
+  );
+  equal(
+    'IIFE screenProbeRgba matches the CJS build',
+    VeilMark.screenProbeRgba(shot, 1024, 768, seeds).payloadHex,
+    '00123456',
+  );
+  for (const key of ['screenProbeRgba', 'screenProbeBlob', 'screenProbeCanvas', 'screenProbeImage', 'screenProbeUrl', 'screenExtractRgba', 'screenExtractBlob']) {
     check(`IIFE exposes ${key}`, typeof VeilMark[key] === 'function');
   }
 }

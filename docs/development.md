@@ -54,7 +54,7 @@ package has **zero runtime dependencies** (esbuild/TypeScript are build-time).
 | `fft.rs` | radix-2 complex FFT for power-of-two lengths, strided | only the screen reader's pilot lock uses it; crate-private |
 | `screen/mod.rs` | the screen tile: chip layout from the keys, tile rendering, the 4-byte envelope, `ScreenReader`'s public types | `docs/format.md` Part II; draw order is **part of the format** |
 | `screen/deficit.rs` | flat-background deficit map (morphological range gate, 33×33 local mean) | the reader's front end |
-| `screen/reader.rs` | fold modulo the tile period, FFT pilot lock, soft decode, period search | CLI only — too large for the wasm package |
+| `screen/reader.rs` | fold modulo the tile period, FFT pilot lock, soft decode, period search | shared by the CLI and the wasm exports `screenProbeRgba` / `screenExtractRgba` (ADR-0005) |
 
 ## Invariants — do not break these
 
@@ -178,7 +178,7 @@ wasm32) and only engages above 8 192 blocks.
 |---|---|
 | `rust` (ubuntu + windows) | fmt check, clippy `-D warnings`, workspace tests (release), core without default features, install `wasm-bindgen-cli` 0.2.130, wasm32 tests |
 | `msrv` | `cargo check --workspace --all-targets --locked` on the declared `rust-version` |
-| `wasm` | wasm-pack build + **size budget**: gzip ≤ 64 KiB |
+| `wasm` | wasm-pack build + **size budget**: gzip ≤ 96 KiB (raised from 64 KiB by ADR-0005) |
 | `web` | wasm build, `npm install && npm run build && npm test` |
 | `examples` | builds the package, checks the plain `<script>` example, builds all three Vite examples (catches SFC/TS and `.d.ts` drift) |
 | `cli` | full command-line round trip: gen → embed → extract → attack → recover → robustness → sweep → bench → screen-tile → screen-extract |

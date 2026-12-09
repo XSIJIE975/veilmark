@@ -16,7 +16,7 @@ VeilMark 把 1–256 字节的不透明标识嵌进图像低频结构，提取�
 | CRC + 卷积码载荷 | 原版 1 bit 错即毁整串；无水印图会返回乱码 |
 | 模板匹配还原 | 裁剪/缩放后块网格错位（需原图） |
 
-## 2. 前端接入（只嵌入）
+## 2. 前端接入（嵌入为主）
 
 三种形态任选，详见 `web/README.md`：
 
@@ -50,6 +50,7 @@ const rgba = await embedInWorker(createWorker(), data, w, h, 'id-0000001', [1234
 - **导出格式**：带水印图若以 JPEG ≤ 30 导出，水印在应用内就已经受损。要可溯源的导出用 PNG / WebP 无损，或 JPEG ≥ 75。
 - **载荷**用不透明 ID，不要放个人信息。
 - **容量**：越短越稳。`veilmark inspect --size WxH` 查每种尺寸能放多少字节。
+- **页面截图**也可以在浏览器里读：`screenProbeBlob` / `screenProbeRgba`（与 CLI 同一个读取器；未命中返回 `detected = false` 与诊断，不抛错）。同步调用，建议放 Worker；周期未知且截图被缩放时可能耗时几十秒。见 `docs/adr/0005-screen-reader-in-wasm.md`。
 
 ## 3. 取证提取（CLI）
 

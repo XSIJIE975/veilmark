@@ -15,9 +15,12 @@ import {
   maxPayloadLen,
   minImageSize,
   presetSteps,
+  screenExtractRgba as wasmScreenExtract,
+  screenProbeRgba as wasmScreenProbe,
   screenTileRgba as wasmScreenTile,
   version,
 } from '../pkg/veilmark_wasm.js';
+import type { ScreenReadJs as WasmScreenRead } from '../pkg/veilmark_wasm.js';
 import { ensureReady, isReady } from './ready';
 
 export { Extracted, VeilMark, capacity, maxPayloadLen, minImageSize, presetSteps, version };
@@ -36,6 +39,7 @@ export type ErrorCode =
   | 'E_IMAGE_TOO_SMALL'
   | 'E_PAYLOAD'
   | 'E_STRENGTH'
+  | 'E_TILE_PERIOD'
   | 'E_NOT_DETECTED';
 
 const ERROR_CODE_RE = /^(E_[A-Z_]+)(?::|\s|$)/;
@@ -197,7 +201,8 @@ export function extractRgba(wm: VeilMark, rgba: Uint8Array, width: number, heigh
 // (`packScreenId` packs up to eight decimal digits, two per byte). The tile
 // is one luma level deep (two in its tinted cells): hard to see on flat,
 // light backgrounds, and carrying no signal anywhere else. Screenshots are
-// read back with the CLI (`veilmark screen-extract`), with the same seeds.
+// read back with the CLI (`veilmark screen-extract`) or with
+// `screenProbeRgba` below, with the same seeds.
 //
 // `mix-blend-mode: multiply` is what puts the tile *into* the captured
 // pixels (page × tile / 255); a translucent overlay would only cover them,
@@ -276,6 +281,208 @@ export async function screenTileBlob(payload: Payload, options: ScreenTileOption
 }
 
 // ---------------------------------------------------------------------------
+// Reading a screenshot (screen watermark)
+// ---------------------------------------------------------------------------
+//
+// The reader folds the screenshot modulo the tile period and cross-correlates
+// the fold with the key-derived pilot pattern, so the crop and scale are
+// found, not assumed. With `tilePx` known the search is skipped; without it
+// the common device pixel ratios are tried, then the full 96..=768 px range.
+//
+// The wasm call is synchronous and cannot be interrupted from inside: put it
+// in a Web Worker for large screenshots, and cancel by terminating the
+// worker. A miss is not an error — check `detected` and the diagnostics.
+
+/** Smallest tile period the reader accepts, in image pixels. */
+export const SCREEN_MIN_TILE_PX = 96;
+/** Largest tile period the reader accepts, in image pixels. */
+export const SCREEN_MAX_TILE_PX = 768;
+/** Largest screenshot the reader accepts, in pixels (16 777 216 ≈ 4096²). */
+export const SCREEN_MAX_PIXELS = 1 << 24;
+
+export interface ScreenReadOptions {
+  /** Seed for the chip layout: which chips are pilots, their pattern, the inversions (`u32`). */
+  blockSeed: number;
+  /** Seed for the tinted cells and the coded-bit permutation (`u32`). */
+  payloadSeed: number;
+  /**
+   * The tile period in image pixels (`256 × scale`), when known — `384` for a
+   * page captured at 1.5× and not resized afterwards. Omitting it searches
+   * (common device pixel ratios first, then the full range).
+   */
+  tilePx?: number;
+}
+
+export interface ScreenRead {
+  /** Whether a payload passed the CRC check. */
+  detected: boolean;
+  /** The four payload bytes, zero-padded; empty when not detected. */
+  payload: Uint8Array;
+  /** Lower-case hex of the payload; `''` when not detected. */
+  payloadHex: string;
+  /** The payload as UTF-8 text, or `null` when it is not valid UTF-8. */
+  text: string | null;
+  /** The tile period the payload was read at, in image pixels. On a miss: the period with the highest `pilotZ` (a diagnostic, not a finding); `null` when nothing was folded. */
+  tilePx: number | null;
+  /** Where the screenshot's top-left pixel sits in the tile, in tile pixels; `null` when not detected. */
+  origin: [number, number] | null;
+  /** Peak pilot-correlation z-score: well above 8 when clean, about 4 when damaged. */
+  pilotZ: number;
+  /** Fraction of the screenshot that was flat and light enough to read, in `[0, 1]`. */
+  flatCoverage: number;
+  /** Fraction of coded bits whose hard decision disagreed with the codeword; `null` when not detected. */
+  berEstimate: number | null;
+  /** Mean `|soft metric|` over the coded bits, in `[0, 1]`. */
+  confidence: number;
+  /** Every tile period that was folded, in image pixels, in order. */
+  tried: number[];
+}
+
+function assertScreenPixels(width: number, height: number, fn: string, max = SCREEN_MAX_PIXELS): void {
+  const pixels = width * height;
+  if (pixels > max) {
+    throw new Error(
+      `E_IMAGE_TOO_LARGE: a ${width}x${height} screenshot is ${pixels} pixels, more than the ${max}-pixel limit in ${fn}()`,
+    );
+  }
+}
+
+function assertTilePx(tilePx: number | null | undefined, fn: string): void {
+  // The wasm glue spells "not given" as either `undefined` or `null`.
+  if (tilePx === undefined || tilePx === null) return;
+  const value: unknown = tilePx;
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < SCREEN_MIN_TILE_PX ||
+    value > SCREEN_MAX_TILE_PX
+  ) {
+    const shown = typeof value === 'string' ? JSON.stringify(value) : String(value);
+    throw new Error(
+      `E_TILE_PERIOD: tilePx must be a finite number in ${SCREEN_MIN_TILE_PX}..=${SCREEN_MAX_TILE_PX} px, got ${shown} in ${fn}()`,
+    );
+  }
+}
+
+function prepareScreenRead(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  options: ScreenReadOptions,
+  fn: string,
+): void {
+  ensureReady(fn);
+  assertSeed(options.blockSeed, 'blockSeed');
+  assertSeed(options.payloadSeed, 'payloadSeed');
+  assertDimensions(width, height, fn);
+  assertScreenPixels(width, height, fn);
+  assertBufferLength(rgba, width, height, fn);
+  assertTilePx(options.tilePx, fn);
+}
+
+/** Copies a wasm read into a plain object and releases the wasm handle. */
+function plainScreenRead(read: WasmScreenRead): ScreenRead {
+  try {
+    const origin = read.origin;
+    const tilePx = read.tilePx;
+    return {
+      detected: read.detected,
+      payload: read.payload,
+      payloadHex: read.payloadHex,
+      text: read.text ?? null,
+      tilePx: tilePx === undefined ? null : tilePx,
+      origin: origin.length === 2 ? [origin[0]!, origin[1]!] : null,
+      pilotZ: read.pilotZ,
+      flatCoverage: read.flatCoverage,
+      berEstimate: read.berEstimate ?? null,
+      confidence: read.confidence,
+      tried: Array.from(read.tried),
+    };
+  } finally {
+    read.free();
+  }
+}
+
+/**
+ * Reads the screen watermark from an RGBA8 screenshot. A miss is **not** an
+ * error: `detected` is `false` and the diagnostics say what was searched.
+ *
+ * **Synchronous and not interruptible inside wasm**: call it in a Web Worker
+ * for large screenshots; cancel by terminating the worker. Searching an
+ * unknown period is much slower than reading at a known `tilePx`.
+ *
+ * @throws `E_EMPTY_IMAGE`, `E_IMAGE_TOO_LARGE`, `E_BUFFER_LENGTH`,
+ * `E_TILE_PERIOD`; `RangeError` for invalid seeds.
+ */
+export function screenProbeRgba(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  options: ScreenReadOptions,
+): ScreenRead {
+  const fn = 'screenProbeRgba';
+  prepareScreenRead(rgba, width, height, options, fn);
+  return plainScreenRead(
+    wasmScreenProbe(rgba, width, height, options.blockSeed, options.payloadSeed, options.tilePx),
+  );
+}
+
+/** Browser: decodes `blob` (PNG/JPEG/WebP…) and reads the screen watermark. */
+export async function screenProbeBlob(blob: Blob, options: ScreenReadOptions): Promise<ScreenRead> {
+  const imageData = await sourceToImageData(blob, 'screenProbeBlob', SCREEN_MAX_PIXELS);
+  return screenProbeRgba(imageDataToRgba(imageData), imageData.width, imageData.height, options);
+}
+
+/** Reads the screen watermark from a canvas (its pixels are not modified). */
+export function screenProbeCanvas(canvas: AnyCanvas, options: ScreenReadOptions): ScreenRead {
+  const fn = 'screenProbeCanvas';
+  assertCanvasApi(fn);
+  const { width, height } = canvas;
+  assertDimensions(width, height, fn);
+  assertScreenPixels(width, height, fn);
+  const imageData = readPixels(get2dContext(canvas), width, height, fn);
+  return screenProbeRgba(imageDataToRgba(imageData), width, height, options);
+}
+
+/** Reads the screen watermark from an `HTMLImageElement` or `ImageBitmap`. */
+export async function screenProbeImage(
+  image: HTMLImageElement | ImageBitmap,
+  options: ScreenReadOptions,
+): Promise<ScreenRead> {
+  const imageData = await sourceToImageData(image, 'screenProbeImage', SCREEN_MAX_PIXELS);
+  return screenProbeRgba(imageDataToRgba(imageData), imageData.width, imageData.height, options);
+}
+
+/** Fetches `url` with CORS, then `screenProbeBlob`. */
+export async function screenProbeUrl(url: string, options: ScreenReadOptions): Promise<ScreenRead> {
+  assertCanvasApi('screenProbeUrl');
+  return screenProbeBlob(await fetchBlob(url, 'screenProbeUrl'), options);
+}
+
+/**
+ * [`screenProbeRgba`] that throws `E_NOT_DETECTED` on a miss, mirroring
+ * `extractRgba` for the image watermark.
+ */
+export function screenExtractRgba(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  options: ScreenReadOptions,
+): ScreenRead {
+  const fn = 'screenExtractRgba';
+  prepareScreenRead(rgba, width, height, options, fn);
+  return plainScreenRead(
+    wasmScreenExtract(rgba, width, height, options.blockSeed, options.payloadSeed, options.tilePx),
+  );
+}
+
+/** Browser: decodes `blob` and reads the screen watermark, throwing on a miss. */
+export async function screenExtractBlob(blob: Blob, options: ScreenReadOptions): Promise<ScreenRead> {
+  const imageData = await sourceToImageData(blob, 'screenExtractBlob', SCREEN_MAX_PIXELS);
+  return screenExtractRgba(imageDataToRgba(imageData), imageData.width, imageData.height, options);
+}
+
+// ---------------------------------------------------------------------------
 // ImageData utilities
 // ---------------------------------------------------------------------------
 
@@ -304,7 +511,7 @@ function assertCanvasApi(fn: string): void {
   if (typeof document === 'undefined' && typeof OffscreenCanvas === 'undefined') {
     throw new Error(
       `veilmark: ${fn}() needs a browser canvas (document or OffscreenCanvas); this runtime has neither. ` +
-        'Use wm.embedRgba() / wm.extractRgba() on raw RGBA bytes instead.',
+        'Use wm.embedRgba() / wm.extractRgba() on raw RGBA bytes, or screenProbeRgba() for a screenshot.',
     );
   }
 }
@@ -367,7 +574,11 @@ function isImageBitmap(image: HTMLImageElement | ImageBitmap): image is ImageBit
  * `createImageBitmap` failures (undecodable blob, cross-origin image) are
  * rewritten with a hint.
  */
-async function sourceToImageData(source: ImageBitmapSource, fn: string): Promise<ImageData> {
+async function sourceToImageData(
+  source: ImageBitmapSource,
+  fn: string,
+  maxPixels?: number,
+): Promise<ImageData> {
   ensureReady(fn);
   assertCanvasApi(fn);
   let bitmap: ImageBitmap;
@@ -379,7 +590,7 @@ async function sourceToImageData(source: ImageBitmapSource, fn: string): Promise
       // An <img> that has not loaded (or failed to load) has no intrinsic size.
       const el = source as Partial<HTMLImageElement>;
       if (typeof el.naturalWidth === 'number' && (el.naturalWidth === 0 || el.naturalHeight === 0)) {
-        throw new Error(`veilmark: ${fn}() got an <img> with no pixels (${el.naturalWidth}x${el.naturalHeight}); wait for its "load" event before embedding.`);
+        throw new Error(`veilmark: ${fn}() got an <img> with no pixels (${el.naturalWidth}x${el.naturalHeight}); wait for its "load" event before using it.`);
       }
       bitmap = await createImageBitmap(source);
       owned = true;
@@ -389,6 +600,9 @@ async function sourceToImageData(source: ImageBitmapSource, fn: string): Promise
   }
   try {
     const { width, height } = bitmap;
+    // Reject an oversized screenshot before allocating the canvas and the
+    // ImageData for it (the bitmap itself is already decoded at this point).
+    if (maxPixels !== undefined) assertScreenPixels(width, height, fn, maxPixels);
     const canvas = createCanvas(width, height);
     const ctx = get2dContext(canvas);
     ctx.drawImage(bitmap, 0, 0);

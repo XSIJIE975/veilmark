@@ -245,7 +245,8 @@ only the coded bits change with the payload.
 
 `veilmark screen-extract` and `ScreenReader` read a screenshot without
 knowing its crop or scale. Any decoder that validates the envelope is
-equivalent; this is what the reference one does.
+equivalent; this is what the reference one does. The same `ScreenReader` is
+behind the wasm exports `screenProbeRgba` / `screenExtractRgba` (0.3.0).
 
 1. **Deficit map.** Luma `0.299R + 0.587G + 0.114B` per pixel. A pixel is
    *read* only where its 17×17 neighbourhood is flat (luma range < 8, blue
@@ -279,4 +280,6 @@ equivalent; this is what the reference one does.
 
 Limits: screenshots up to 2²⁴ pixels (≈ 4096²), tile periods 96..=768 px — a
 tile shown at 0.375× to 3× its CSS size — and at least 1 000 readable
-pixels. Reading is CLI tooling: the wasm package only builds the tile.
+pixels. The reader ships in the CLI (`veilmark screen-extract`) and, since
+0.3.0, in the wasm package (`screenProbeRgba` / `screenExtractRgba`); both
+call the same implementation.

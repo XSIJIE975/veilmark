@@ -9,7 +9,7 @@ this package is a zero-runtime-dependency JS layer around the wasm-bindgen build
 - Works with Vite / webpack / Rollup (ESM), Node ≥ 18 (CommonJS), or a plain `<script>` tag (single file, wasm inlined).
 - Canvas, `Blob`, URL, `ImageBitmap` and `OffscreenCanvas` helpers, plus an off-main-thread **worker** API.
 - Same deterministic behaviour as the CLI: `standard` survives JPEG ≥ 32 on the test page, `light` ≈ 41.9 dB PSNR.
-- **Screen watermark**: one 256×256 tile to repeat over the viewport; every screenshot of the page then carries a four-byte id that can still be read after cropping, downscaling and JPEG compression (`screenTileBlob`, `packScreenId`).
+- **Screen watermark**: one 256×256 tile to repeat over the viewport; every screenshot of the page then carries a four-byte id that can still be read after cropping, downscaling and JPEG compression. Build the tile with `screenTileBlob` / `screenTileRgba`, read a screenshot back with `screenProbeBlob` / `screenProbeRgba` (0.3.0).
 
 ## Install
 
@@ -73,7 +73,7 @@ Node has no canvas: decode/encode images with `sharp` / `pngjs` / `canvas` and p
 The image watermark marks a file; the screen watermark marks the **page**. Repeat one tile
 over the viewport — one to two grey levels deep, multiplied into the pixels — and every
 screenshot of it carries a four-byte id, also after the screenshot is cropped, downscaled
-and JPEG-compressed. Reading a screenshot is a CLI step (`veilmark screen-extract`).
+and JPEG-compressed.
 
 ```ts
 import { init, packScreenId, screenTileBlob } from 'veilmark';
@@ -100,6 +100,32 @@ The tile must stay a PNG. It is hard to make out on flat, light backgrounds and 
 signal anywhere else. What survives is tabulated in
 [`docs/robustness.md`](../docs/robustness.md#screen-watermark-whole-page).
 
+Read a screenshot back with the same reader as the CLI (`veilmark screen-extract`):
+
+```ts
+import { screenProbeBlob } from 'veilmark';
+
+const read = await screenProbeBlob(file, { blockSeed: 1234, payloadSeed: 5678 });
+read.detected;      // false is a normal miss, not an error
+read.payloadHex;    // '00123456' when detected
+read.text;          // the same bytes as UTF-8, or null
+read.tilePx;        // period read at; on a miss, the best-pilot period (a diagnostic)
+read.pilotZ;        // > 8 clean, ≈ 4 damaged
+read.flatCoverage;  // how much of the screenshot was flat and light
+read.tried;         // every period folded (why nothing decoded)
+```
+
+`screenProbeRgba` takes raw RGBA; `screenProbeCanvas` / `screenProbeImage` /
+`screenProbeUrl` wrap the other sources. `screenExtractRgba` / `screenExtractBlob` throw
+`E_NOT_DETECTED` on a miss instead. Pass `tilePx: 256 × scale` when the scale is known to
+skip the search. The call is **synchronous** and cannot be interrupted inside wasm: run it
+in a Web Worker for large screenshots and cancel by terminating the worker. A screenshot
+that was resized after capture — or any miss with an unknown period — runs the full search
+(≈ 400 folds) and can take tens of seconds, whatever the screenshot size. Sizes are capped
+at 2²⁴ pixels (`SCREEN_MAX_PIXELS`), periods at 96–768 px
+(`SCREEN_MIN_TILE_PX` / `SCREEN_MAX_TILE_PX`). Measurements:
+[`docs/adr/0005-screen-reader-in-wasm.md`](../docs/adr/0005-screen-reader-in-wasm.md).
+
 ## Workers
 
 Embedding 1080p takes ~150 ms on the main thread; move it to a worker to keep the UI responsive.
@@ -118,6 +144,7 @@ worker.terminate();
 - `createWorker({ inline: true })` uses a Blob worker built from the worker source inlined in the bundle — for bundlers that cannot handle `new URL(..., import.meta.url)` worker paths.
 - `transfer: false` in the last argument copies instead of transferring.
 - Roll your own worker with `import 'veilmark/worker'` (or `new URL('veilmark/dist/worker.mjs', import.meta.url)`): messages are `{ id, op: 'embed'|'extract', seeds, strength?, width, height, rgba, payload? }` → `{ id, ok: true, rgba? | extracted? }` or `{ id, ok: false, error }` (see `src/worker.ts`).
+- Screen reads are **not** part of this protocol: wrap `screenProbeRgba` / `screenProbeBlob` in your own worker (the call is synchronous and long; see *Screen watermark* above).
 - **Vite**: add `optimizeDeps: { exclude: ['veilmark'] }` and `worker: { format: 'es' }` (see `examples/worker-demo`).
 
 ## API
@@ -146,7 +173,12 @@ worker.terminate();
 | `packScreenId` | `(id: string) => Uint8Array` | 1–8 decimal digits packed two per byte, zero-padded on the left; throws `RangeError` otherwise. |
 | `screenTileRgba` | `(payload, { blockSeed, payloadSeed }) => Uint8Array` | The screen tile as 256×256 RGBA8. `payload`: 1–4 bytes. |
 | `screenTileImageData` / `screenTileBlob` | `(payload, seeds) => ImageData` / `Promise<Blob>` | Same tile for a canvas / as a PNG `Blob`. |
+| `screenProbeRgba` | `(rgba, w, h, { blockSeed, payloadSeed, tilePx? }) => ScreenRead` | Reads a screenshot; a miss is `detected: false`, not an error. Synchronous — use a Worker. |
+| `screenProbeBlob` / `screenProbeCanvas` / `screenProbeImage` / `screenProbeUrl` | `(source, options) => Promise<ScreenRead>` / `ScreenRead` / `Promise<ScreenRead>` / `Promise<ScreenRead>` | The same read for a Blob / canvas / image / URL. |
+| `screenExtractRgba` / `screenExtractBlob` | `(rgba, w, h, options) => ScreenRead` / `(blob, options) => Promise<ScreenRead>` | Throwing forms: `E_NOT_DETECTED` on a miss. |
+| `ScreenRead` | object | `detected`, `payload`, `payloadHex`, `text`, `tilePx`, `origin`, `pilotZ`, `flatCoverage`, `berEstimate`, `confidence`, `tried`. |
 | `SCREEN_TILE_PX` / `SCREEN_MAX_PAYLOAD` | `256` / `4` | Tile side in CSS px; largest tile payload in bytes. |
+| `SCREEN_MIN_TILE_PX` / `SCREEN_MAX_TILE_PX` / `SCREEN_MAX_PIXELS` | `96` / `768` / `16777216` | Accepted tile periods (image px) and the screenshot pixel cap (2²⁴). |
 | `capacity` | `(w, h) => number` | Coded bits (= 4×4 LL blocks). |
 | `maxPayloadLen` | `(w, h) => number` | Largest payload class that fits (8…256 bytes); `0` if none. |
 | `minImageSize` | `(len) => Uint32Array` | `[w, h]` or empty. |
@@ -169,6 +201,7 @@ Thrown as `Error` whose `message` starts with the code: `E_NOT_DETECTED: no vali
 | `E_BUFFER_LENGTH` | Buffer is not `w*h*4` bytes. |
 | `E_EMPTY_IMAGE` | Zero or negative width/height. |
 | `E_STRENGTH` | Unknown preset or invalid `{ d1, d2 }` (`0 < d2 <= d1`; embedding additionally needs `d1 >= 8`, `d2 >= 4`). |
+| `E_TILE_PERIOD` | `tilePx` is not finite or outside 96..=768 (`256 × scale`). |
 
 ## CORS
 
@@ -214,7 +247,7 @@ The runtime itself does not use `Symbol.dispose`.
 
 `veilmark` 是 Rust 盲水印核心的 WebAssembly 封装（零运行时依赖），支持三种接入方式：**ESM 打包器**（`import { init, createVeilMark, embedBlob } from 'veilmark'`，`init()` 默认用 `new URL('./veilmark_wasm_bg.wasm', import.meta.url)` 加载 wasm）、**CommonJS**（Node ≥ 18，`init()` 直接从磁盘读取 wasm，无需任何配置）和 **传统 `<script>` 标签**（`dist/veilmark.iife.js` 单文件，wasm 以 base64 内联，加载即初始化，`file://` 可直接打开，全局变量 `window.VeilMark`）。
 
-**整页水印**：`screenTileBlob(packScreenId('123456'), seeds)` 生成一张 256×256 的 PNG 瓦片，按上面的样式平铺在整个视口上（`mix-blend-mode: multiply` 把瓦片乘进像素、`background-size: 256px` 锚定 CSS 像素、`image-rendering: pixelated`、`pointer-events: none`、最高 `z-index`）。瓦片只有 1–2 个灰阶深，在平坦浅色底上很难看出来；整张截图被裁切、缩小、JPEG 压缩后，都能用 `veilmark screen-extract` 读回 4 字节 ID。载荷最多 4 字节：`packScreenId` 接受 1–8 位十进制数字、每字节两位；文本请用图片水印。
+**整页水印**：`screenTileBlob(packScreenId('123456'), seeds)` 生成一张 256×256 的 PNG 瓦片，按上面的样式平铺在整个视口上（`mix-blend-mode: multiply` 把瓦片乘进像素、`background-size: 256px` 锚定 CSS 像素、`image-rendering: pixelated`、`pointer-events: none`、最高 `z-index`）。瓦片只有 1–2 个灰阶深，在平坦浅色底上很难看出来；整张截图被裁切、缩小、JPEG 压缩后，都能用 `veilmark screen-extract` 或浏览器端的 `screenProbeBlob` / `screenProbeRgba` 读回 4 字节 ID（同一个读取器；未命中返回 `detected = false` 与诊断字段，不抛错）。载荷最多 4 字节：`packScreenId` 接受 1–8 位十进制数字、每字节两位；文本请用图片水印。
 
 常用 API：`createVeilMark({ blockSeed, payloadSeed, strength })` 创建引擎（`strength` 可选 `light / standard / strong` 或自定义 `{ d1, d2 }`）；`embedCanvas / extractCanvas` 就地处理 canvas，`embedBlob / extractBlob` 处理图片文件（默认输出 PNG，可指定 JPEG 与质量），`embedUrl / extractUrl` 通过 `fetch(..., { mode: 'cors' })` 取图；大图建议用 `createWorker()` + `embedInWorker / extractInWorker` 在 Worker 中处理（默认 transfer 像素缓冲区，零拷贝但会 detach 输入）。错误以 `Error` 抛出，`message` 以稳定错误码开头（`E_NOT_DETECTED` 未检测到水印 / 密钥不符，`E_IMAGE_TOO_SMALL` 图片过小，`E_PAYLOAD` 载荷超长，`E_BUFFER_LENGTH` 缓冲区长度不符，`E_STRENGTH` 强度参数非法等），可用 `getErrorCode(err)` 取码。
 
