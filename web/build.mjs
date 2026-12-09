@@ -8,6 +8,7 @@
  *   veilmark.iife.js   single classic-script file, wasm inlined as base64
  *   *.d.ts             `tsc --emitDeclarationOnly` (strict)
  *   veilmark_wasm_bg.wasm, veilmark_wasm.d.ts   copied from pkg/ (never modified)
+ *   LICENSE, NOTICE                    copied from the repository root
  *
  * Usage: node build.mjs
  */
@@ -122,8 +123,14 @@ async function main() {
     define: { __VEILMARK_WASM_B64__: JSON.stringify(wasmBase64) },
   });
 
-  console.log('> copy wasm');
+  console.log('> copy wasm, licence and notice');
   copyFileSync(wasmFile, path.join(dist, 'veilmark_wasm_bg.wasm'));
+  // The npm tarball is `files: ["dist", "README.md"]`. LICENSE and NOTICE live
+  // at the repository root, so they are copied in here: the published package
+  // has to carry the licence text and the upstream attribution with it.
+  const repoRoot = path.join(root, '..');
+  copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(dist, 'LICENSE'));
+  copyFileSync(path.join(repoRoot, 'NOTICE'), path.join(dist, 'NOTICE'));
 
   sizeTable();
 }
