@@ -114,7 +114,7 @@ cd web && npm install && npm run build && npm test   # Node 冒烟测试 + 类�
 | `release-scripts` | 根目录 `npm test`——发布脚本的版本守卫只在真实发布前跑这一次 |
 | `cli` | 完整命令行往返（含还原、sweep 与整页水印） |
 
-`.github/workflows/version.yml`（push 到 `main`）打开 changesets 的版本 PR；`.github/workflows/release.yml`（`v*` tag，或手动触发、默认 dry run）发布到 npm 与 crates.io。维护者步骤与仓库设置见 [`docs/releasing.md`](../releasing.md)（英文）。
+`.github/workflows/version.yml`（push 到 `main`）打开 changesets 的版本 PR；`.github/workflows/release.yml`（`v*` tag，或手动触发、默认 dry run）发布到 npm 与 crates.io。发版步骤见 [`docs/development.md` 的 Release checklist](../development.md#release-checklist)（英文）；账号与仓库侧的设置属于发布者本人，不放在仓库里。
 
 ## 发布清单
 

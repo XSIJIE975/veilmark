@@ -189,8 +189,10 @@ wasm32) and only engages above 8 192 blocks.
 
 `.github/workflows/version.yml` (push to `main`) opens the changesets version
 PR; `.github/workflows/release.yml` (tag `v*`, or manual dispatch with a dry
-run by default) publishes to npm + crates.io. Maintainer steps and the required
-repository settings: [`docs/releasing.md`](releasing.md).
+run by default) publishes to npm + crates.io. The steps to cut a release are
+the [release checklist](#release-checklist) below. The settings on the
+registry and repository accounts belong to whoever publishes; they are not
+kept in the repository.
 
 ## Release checklist
 

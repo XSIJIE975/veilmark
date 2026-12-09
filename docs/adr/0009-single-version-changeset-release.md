@@ -34,5 +34,7 @@ Trusted Publishing (OIDC); nothing long-lived is stored for it.
   artifacts. That is the price of the single number.
 - A release is a tag on a commit whose tests have already run; the workflow
   is idempotent, so a failed run can be re-run.
-- The operator steps and the registry settings are in
-  [docs/releasing.md](../releasing.md).
+- The release checklist is in
+  [development.md](../development.md#release-checklist). The settings on the
+  npm, crates.io and GitHub accounts belong to whoever publishes and are not
+  kept in the repository.

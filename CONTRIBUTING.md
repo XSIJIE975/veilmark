@@ -2,9 +2,8 @@
 
 Thanks for considering a contribution. This document covers how to report
 problems, how changes are proposed and reviewed, and what a pull request
-needs before it can be merged. How the code is organised is in
-[docs/development.md](docs/development.md); how a release is made is in
-[docs/releasing.md](docs/releasing.md).
+needs before it can be merged. How the code is organised, and how a release
+is made, are in [docs/development.md](docs/development.md).
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md) code of
 conduct. By participating, you agree to uphold it.
