@@ -27,7 +27,12 @@ const pkgDir = path.join(root, 'pkg');
 const wasmFile = path.join(pkgDir, 'veilmark_wasm_bg.wasm');
 const wasmTypes = path.join(pkgDir, 'veilmark_wasm.d.ts');
 const require = createRequire(import.meta.url);
-const tscCli = require.resolve('typescript/bin/tsc');
+// TypeScript 7 does not export './bin/tsc' from its package; resolve the
+// shim through the `bin` entry that both 5.x and 7.x declare.
+const tscCli = path.resolve(
+  path.dirname(require.resolve('typescript/package.json')),
+  require('typescript/package.json').bin.tsc,
+);
 
 /** Shared esbuild options. `platform: 'neutral'` keeps the output free of Node/browser assumptions. */
 const shared = {
