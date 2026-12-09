@@ -1,0 +1,35 @@
+# Weekly update pull requests for the JavaScript tooling and for GitHub Actions.
+#
+# Rust dependencies are updated by hand: the `wasm-bindgen` version is pinned
+# together with the CLI that CI installs (see CONTRIBUTING.md), and an
+# automated bump of that one crate would fail every check.
+#
+# The examples are covered as well: CI builds all three, so their dependencies
+# must not drift behind what the build expects.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories:
+      - "/"
+      - "/examples/vite-react"
+      - "/examples/vite-vue"
+      - "/examples/worker-demo"
+    schedule:
+      interval: weekly
+    groups:
+      npm-dependencies:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web-build:
+        patterns: ["*"]
