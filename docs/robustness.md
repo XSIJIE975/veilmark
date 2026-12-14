@@ -22,6 +22,7 @@ Run them on **your** images before relying on a row.
 | JPEG re-encode, quality ≤ 30 | **No** → `E_NOT_DETECTED` |
 | Brightness × 0.7 … 0.9 | Yes |
 | Brightness × 1.1 on a bright image (highlights clip) | **No** |
+| Greyscale conversion (BT.601) | Yes — confidence 0.81 |
 | Salt & pepper ≤ 1 % | Yes |
 | Occlusion ≤ 3 blocks of 15 % each | Yes |
 | Rotation then counter-rotation (grid realigned) | Yes |

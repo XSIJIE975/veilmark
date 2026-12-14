@@ -226,6 +226,7 @@ by the command; this table is one captured run):
 | resize ×0.8 / ×0.6 / ×0.5, no recovery | **not detected** | **not detected** |
 | brightness ×0.9 / ×0.7 | ok | ok |
 | brightness ×1.1 (highlights clip) | **not detected** | **not detected** |
+| greyscale (BT.601) | ok (0.81) | ok (0.83) |
 | salt & pepper 1 % | ok (0.75) | ok (0.76) |
 | occlusion 3 blocks × 15 % | ok (0.77) | ok (0.78) |
 | rotate 45° and back | ok (0.50) | ok (0.55) |
@@ -241,9 +242,10 @@ dead zone and the screen watermark's envelope are tabulated in
 [docs/robustness.md](docs/robustness.md).
 
 Honest limits: **no** survival of resize/crop/rotation *without* recovery
-against the original; **no** survival of JPEG ≤ 15 or of photography of a
-screen; **no** protection against a modified client. The watermark is leak
-tracing, not access control — see [docs/security-model.md](docs/security-model.md).
+against the original; **no** survival of JPEG below the quality floor (q < 32
+at standard, q < 24 at strong) or of photography of a screen; **no**
+protection against a modified client. The watermark is leak tracing, not
+access control — see [docs/security-model.md](docs/security-model.md).
 
 ## Repository layout
 

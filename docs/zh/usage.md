@@ -241,7 +241,7 @@ veilmark attack -i marked.png -a jpeg:40 -a brightness:0.8
 veilmark attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png
 ```
 
-规格：`jpeg:<q>`、`resize:<s>`、`crop:<f>`（裁掉四周 f 并**补回原位**，等价于已知参数的还原）、`cropv:<f>` / `croph:<f>`（只裁上下 / 左右并补回，即原版的纵向/横向裁剪）、`croponly:<f>`（只裁不补，`recover` 能还原的形态）、`cropshift:<k>`、`brightness:<r>`、`salt:<r>`、`occlude:<f>`、`rotate:<deg>`。带 `--original` 时先做几何还原；NCC < 0.50 会打印警告。
+规格：`jpeg:<q>`、`resize:<s>`、`crop:<f>`（裁掉四周 f 并**补回原位**，等价于已知参数的还原）、`cropv:<f>` / `croph:<f>`（只裁上下 / 左右并补回，即原版的纵向/横向裁剪）、`croponly:<f>`（只裁不补，`recover` 能还原的形态）、`cropshift:<k>`、`brightness:<r>`、`gray`（按 BT.601 亮度转灰度）、`salt:<r>`、`occlude:<f>`、`rotate:<deg>`。带 `--original` 时先做几何还原；NCC < 0.50 会打印警告。
 
 ### recover
 
@@ -257,7 +257,7 @@ veilmark recover --original original.png -i copy.png -o restored.png [--scale 0.
 veilmark robustness -i original.png --payload "id-0000001|id-0001" [--compare-plain] [--no-recovery] [--json]
 ```
 
-把载荷嵌进**原图**，跑完整矩阵（JPEG 90…20、缩放、亮度、椒盐、遮挡、旋转、裁剪补回、裁+缩放+还原）并打表。`--compare-plain` 额外嵌一份无抖动孪生图做 A/B——这就是死区实证。
+把载荷嵌进**原图**，跑完整矩阵（JPEG 90…20、缩放、亮度、灰度、椒盐、遮挡、旋转、裁剪补回、裁+缩放+还原）并打表。`--compare-plain` 额外嵌一份无抖动孪生图做 A/B——这就是死区实证。
 
 ### sweep
 

@@ -104,6 +104,21 @@ pub fn brightness(img: &Rgb8, ratio: f64) -> Rgb8 {
     out
 }
 
+/// Converts to greyscale with the BT.601 luma weights
+/// (`0.299 R + 0.587 G + 0.114 B`, rounded half to even), the same luma the
+/// watermark's Y plane uses. Every channel of a pixel becomes that value.
+#[must_use]
+pub fn grayscale(img: &Rgb8) -> Rgb8 {
+    let mut out = img.clone();
+    for px in out.data.chunks_exact_mut(3) {
+        let y = (0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]))
+            .round_ties_even()
+            .clamp(0.0, 255.0) as u8;
+        px.copy_from_slice(&[y, y, y]);
+    }
+    out
+}
+
 /// Rotates around the image centre by `degrees` (positive is clockwise on
 /// screen, where y grows downwards), sampling bilinearly on the same canvas;
 /// pixels whose source falls outside the image become `fill`.

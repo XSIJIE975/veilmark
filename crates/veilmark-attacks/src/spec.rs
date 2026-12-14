@@ -3,7 +3,8 @@
 use veilmark_core::image::Rgb8;
 
 use crate::{
-    brightness, crop, crop_h, crop_pad_back, crop_v, jpeg, occlude, resize, rotate, salt_pepper,
+    brightness, crop, crop_h, crop_pad_back, crop_v, grayscale, jpeg, occlude, resize, rotate,
+    salt_pepper,
 };
 
 /// Background invented where an attack has to fill pixels (crop borders,
@@ -19,12 +20,12 @@ const CROP_SHIFT_BORDER: f64 = 0.10;
 const OCCLUDE_RECTS: usize = 3;
 /// Every accepted form, listed in error messages.
 const FORMS: &str = "jpeg:<1-100>, resize:<scale>, crop:<0-0.5>, cropv:<0-0.5>, \
-                    croph:<0-0.5>, cropshift:<px>, brightness:<ratio>, salt:<0-1>, \
+                    croph:<0-0.5>, cropshift:<px>, brightness:<ratio>, gray, salt:<0-1>, \
                     occlude:<0-1>, rotate:<degrees>";
 
 /// A textual attack spec for the CLI, e.g. `jpeg:30`, `resize:0.6`,
 /// `crop:0.1`, `cropv:0.1`, `croph:0.1`, `croponly:0.1`, `cropshift:1`,
-/// `brightness:0.8`, `salt:0.01`, `occlude:0.15`, `rotate:45`.
+/// `brightness:0.8`, `gray`, `salt:0.01`, `occlude:0.15`, `rotate:45`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Attack {
     /// `jpeg:<q>` — re-encode at quality `q` in `1..=100`.
@@ -50,6 +51,8 @@ pub enum Attack {
     CropShift(u32),
     /// `brightness:<r>` — multiply every channel by `r`.
     Brightness(f64),
+    /// `gray` — convert to greyscale with the BT.601 luma weights.
+    Grayscale,
     /// `salt:<r>` — set a fraction `r` of all pixels to black.
     Salt(f64),
     /// `occlude:<f>` — blank three rectangles, each covering a fraction `f`
@@ -71,6 +74,9 @@ impl Attack {
     /// ```
     pub fn parse(spec: &str) -> Result<Attack, String> {
         let spec = spec.trim();
+        if spec.eq_ignore_ascii_case("gray") || spec.eq_ignore_ascii_case("grayscale") {
+            return Ok(Attack::Grayscale);
+        }
         let (kind, arg) = spec
             .split_once(':')
             .ok_or_else(|| invalid(spec, "expected `<kind>:<value>`"))?;
@@ -191,6 +197,7 @@ impl Attack {
                 (format!("cropshift:{k}"), canvas)
             }
             Attack::Brightness(r) => (format!("brightness:{r}"), brightness(img, r)),
+            Attack::Grayscale => ("gray".to_string(), grayscale(img)),
             Attack::Salt(r) => (
                 format!("salt:{r}"),
                 salt_pepper(img, r, DEFAULT_SEED, BLACK),

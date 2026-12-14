@@ -137,7 +137,8 @@ enum Command {
         /// Attack spec (repeatable): jpeg:30, resize:0.6, crop:0.1 (cut and
         /// pad back), cropv:0.1 / croph:0.1 (one axis only, pad back),
         /// croponly:0.1 (cut away — recoverable with --original),
-        /// cropshift:1, brightness:0.8, salt:0.01, occlude:0.15, rotate:45.
+        /// cropshift:1, brightness:0.8, gray, salt:0.01, occlude:0.15,
+        /// rotate:45.
         #[arg(short, long = "attack", value_name = "SPEC")]
         attacks: Vec<String>,
         /// Original (unwatermarked) image for geometric recovery.

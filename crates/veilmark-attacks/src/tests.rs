@@ -375,6 +375,9 @@ fn parse_accepts_valid_specs() {
         ("cropshift:0", Attack::CropShift(0)),
         ("brightness:0.8", Attack::Brightness(0.8)),
         ("brightness:1.5", Attack::Brightness(1.5)),
+        ("gray", Attack::Grayscale),
+        ("GRAY", Attack::Grayscale),
+        ("grayscale", Attack::Grayscale),
         ("salt:0.01", Attack::Salt(0.01)),
         ("salt:1", Attack::Salt(1.0)),
         ("occlude:0.15", Attack::Occlude(0.15)),
@@ -413,6 +416,7 @@ fn parse_rejects_invalid_specs() {
         "cropshift:x",
         "brightness:0",
         "brightness:nan",
+        "gray:1",
         "salt:1.5",
         "salt:-0.1",
         "occlude:2",
@@ -434,6 +438,7 @@ fn parse_rejects_invalid_specs() {
             "crop:",
             "cropshift:",
             "brightness:",
+            "gray",
             "salt:",
             "occlude:",
             "rotate:",
@@ -479,6 +484,28 @@ fn apply_returns_round_trip_names() {
         }
         assert_ne!(out, img, "{got} must change the image");
     }
+}
+
+#[test]
+fn grayscale_uses_bt601_luma_and_keeps_dimensions() {
+    let img = smooth(160, 120);
+    let out = grayscale(&img);
+    assert_eq!((out.w, out.h), (img.w, img.h));
+    for (p, q) in img.data.chunks_exact(3).zip(out.data.chunks_exact(3)) {
+        assert!(q[0] == q[1] && q[1] == q[2], "not neutral");
+        let want = (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+            .round_ties_even()
+            .clamp(0.0, 255.0) as u8;
+        assert_eq!(q[0], want);
+    }
+    // A grey image is unchanged.
+    let grey = texture(64, 48);
+    assert_eq!(grayscale(&grey), grey);
+    // The spec form round-trips.
+    let (name, applied) = Attack::Grayscale.apply(&img);
+    assert_eq!(name, "gray");
+    assert_eq!(Attack::parse(&name), Ok(Attack::Grayscale));
+    assert_eq!(applied, out);
 }
 
 #[test]
