@@ -8,7 +8,7 @@ is in [CONTRIBUTING.md](../CONTRIBUTING.md); this guide is about the code.
 
 | Tool | Version | Why |
 |---|---|---|
-| Rust | 1.92 (pinned in `rust-toolchain.toml`) | edition 2021, `f32::round_ties_even` |
+| Rust | 1.84+ (CI uses 1.92) | edition 2021, `f32::round_ties_even`; `rust-version` 1.84 is the minimum |
 | `wasm32-unknown-unknown` target | — | browser build (`rustup target add wasm32-unknown-unknown`) |
 | [wasm-pack](https://rustwasm.github.io/wasm-pack/) | 0.14+ | builds `web/pkg` and caches a matching `wasm-bindgen` |
 | Node.js | 20+ | `web/` build + smoke tests + wasm test runner |

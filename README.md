@@ -46,7 +46,7 @@ pixel out ◄── YUV ◄── inverse DWT ◄── inverse DCT ◄──┘
 | CLI | `veilmark`: `embed`, `extract`, `screen-tile`, `screen-extract`, `attack`, `robustness`, `recover`, `bench`, `inspect`, `sweep`, `gen` |
 | Performance (Node 24, single thread) | 1920×1080: embed ≈ 100 ms, extract ≈ 70 ms; 320×240: ≈ 4 ms / 3 ms |
 | wasm size | ≈ 180 KB raw, ≈ 78 KB gzip |
-| Requirements | WebAssembly + ES2020 in the browser; Node ≥ 18 for the npm package; Rust 1.92 (pinned) to build from source — the published crates support 1.84+ |
+| Requirements | WebAssembly + ES2020 in the browser; Node ≥ 18 for the npm package; Rust 1.84+ to build from source (CI builds with 1.92) |
 
 ## Embedding in a frontend
 
