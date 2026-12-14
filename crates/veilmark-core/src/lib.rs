@@ -18,7 +18,8 @@
 //! (`magic | version | len | payload | CRC-16`) passed through a rate-½
 //! convolutional code and a key-derived permutation. Decoding is
 //! soft-decision Viterbi on the per-block QIM phase metrics, averaged over
-//! all repeats and channels, and a CRC check gates the result — so an
+//! all repeats and the channels in use (three, or luma only for a greyscale
+//! image), and a CRC check gates the result — so an
 //! unwatermarked or destroyed image yields [`Error::NotDetected`], never
 //! garbage.
 //!

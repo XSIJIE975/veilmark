@@ -383,8 +383,9 @@ impl Watermarker {
         self.extract_from_mode(rgb, w, h, 3, true)
     }
 
-    /// Per-LL-block soft metric (mean over the three channels), in
-    /// `[-0.5, 0.5]`; positive blocks read as 1. Diagnostics only.
+    /// Per-LL-block soft metric (mean over the channels read: three for a
+    /// colour image, luma only for a greyscale one), in `[-0.5, 0.5]`;
+    /// positive blocks read as 1. Diagnostics only.
     ///
     /// # Errors
     /// Dimension errors.
@@ -398,12 +399,14 @@ impl Watermarker {
         }
         let planes = build_planes(rgba, &dims, 4);
         let params = self.params(dims.block_num);
+        let luma_only = is_grayscale(rgba, &dims, 4);
         Ok(block_soft(
             &planes,
             &dims,
             &params,
             &self.strength,
             self.bands(),
+            luma_only,
         ))
     }
 
@@ -433,7 +436,15 @@ impl Watermarker {
         }
         let planes = build_planes(buf, &dims, stride);
         let params = self.params(dims.block_num);
-        let soft = block_soft(&planes, &dims, &params, &self.strength, self.bands());
+        let luma_only = is_grayscale(buf, &dims, stride);
+        let soft = block_soft(
+            &planes,
+            &dims,
+            &params,
+            &self.strength,
+            self.bands(),
+            luma_only,
+        );
         self.decode_mode(&soft, &dims, best_effort)
     }
 
@@ -498,7 +509,15 @@ impl Watermarker {
         }
         let planes = build_planes(buf, &dims, stride);
         let params = self.params(dims.block_num);
-        let soft = block_soft(&planes, &dims, &params, &self.strength, self.bands());
+        let luma_only = is_grayscale(buf, &dims, stride);
+        let soft = block_soft(
+            &planes,
+            &dims,
+            &params,
+            &self.strength,
+            self.bands(),
+            luma_only,
+        );
         Ok(self.metrics_for_class(&soft, class))
     }
 
@@ -653,6 +672,38 @@ pub fn min_image_for_payload(payload_len: usize) -> Result<(u32, u32)> {
 // --------------------------------------------------------------------------
 // planes
 // --------------------------------------------------------------------------
+
+/// Channel spread (`max − min` over R, G, B) at or below which an image
+/// counts as greyscale. It covers the ±1 rounding of a greyscale image
+/// saved as an RGB JPEG; a colour image carries far more spread — the
+/// watermark alone moves the channels by up to ~20 levels on a flat grey
+/// block.
+const GREY_TOLERANCE: u8 = 2;
+
+/// Whether every pixel of `src` is neutral within [`GREY_TOLERANCE`].
+///
+/// A greyscale image has no watermark in its chroma planes: a colour image
+/// converted to greyscale has U = V = 127.5 everywhere, so averaging those
+/// planes into the soft metric only dilutes the luma signal (confidence
+/// drops from ≈ 0.85 to ≈ 0.3). Extraction therefore uses the luma plane
+/// alone on such images; colour images are read from all three planes as
+/// before.
+fn is_grayscale(src: &[u8], dims: &Dims, stride: usize) -> bool {
+    let (w, h) = (dims.w as usize, dims.h as usize);
+    for row in 0..h {
+        let row_start = row * w * stride;
+        for col in 0..w {
+            let i = row_start + col * stride;
+            let (r, g, b) = (src[i], src[i + 1], src[i + 2]);
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            if max - min > GREY_TOLERANCE {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 /// Splits an interleaved buffer into padded Y, U and V planes. Odd sizes are
 /// padded by replicating the last column/row (no artificial black edge).
@@ -921,14 +972,17 @@ fn block_soft(
     params: &BlockParams,
     st: &Strength,
     bands: usize,
+    luma_only: bool,
 ) -> Vec<f32> {
     let mut acc = vec![0f32; dims.block_num];
-    for plane in planes {
+    let used = if luma_only { &planes[..1] } else { &planes[..] };
+    for plane in used {
         let ll = dwt::dwt2_ll(plane, dims.pad_w as usize, dims.pad_h as usize);
         accumulate_ll(&ll, dims, params, st, &mut acc, bands);
     }
+    let planes_read = if luma_only { 1.0 } else { 3.0 };
     for v in &mut acc {
-        *v /= 3.0;
+        *v /= planes_read;
     }
     acc
 }
@@ -1285,6 +1339,75 @@ mod tests {
                 .unwrap();
             assert!(max_delta <= 16, "fill {fill}: {max_delta}");
         }
+    }
+
+    /// Converts an RGBA image to greyscale with the given luma weights.
+    fn to_grayscale(img: &[u8], weights: [f64; 3]) -> Vec<u8> {
+        img.chunks_exact(4)
+            .flat_map(|p| {
+                let y = (weights[0] * f64::from(p[0])
+                    + weights[1] * f64::from(p[1])
+                    + weights[2] * f64::from(p[2]))
+                .round_ties_even() as u8;
+                [y, y, y, p[3]]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn greyscale_conversion_still_decodes() {
+        let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
+        let img = synth_image(320, 240);
+        let marked = wm.embed_rgba(&img, 320, 240, b"grey").unwrap();
+        for weights in [[0.299, 0.587, 0.114], [0.2126, 0.7152, 0.0722]] {
+            let grey = to_grayscale(&marked, weights);
+            let r = wm.extract_rgba(&grey, 320, 240).unwrap();
+            assert_eq!(r.payload, b"grey");
+            // All three planes were read before the fix; the luma plane
+            // alone restores the confidence to the colour level when the
+            // greyscale conversion uses the same BT.601 luma as the core.
+            if weights[0] == 0.299 {
+                assert!(r.confidence > 0.6, "confidence {}", r.confidence);
+            }
+        }
+    }
+
+    #[test]
+    fn greyscale_source_images_still_round_trip() {
+        // A greyscale image watermarked with the 0.3 format carries chroma
+        // noise (spread > tolerance), so extraction still reads all three
+        // planes and finds the watermark it embedded.
+        let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
+        let grey: Vec<u8> = (0..(320 * 240))
+            .flat_map(|i| {
+                let y = ((i * 37) % 256) as u8;
+                [y, y, y, 255]
+            })
+            .collect();
+        let marked = wm.embed_rgba(&grey, 320, 240, b"grey-src").unwrap();
+        assert!(!is_grayscale(&marked, &Dims::new(320, 240).unwrap(), 4));
+        let r = wm.extract_rgba(&marked, 320, 240).unwrap();
+        assert_eq!(r.payload, b"grey-src");
+    }
+
+    #[test]
+    fn greyscale_detection_tolerates_jpeg_rounding() {
+        let dims = Dims::new(8, 8).unwrap();
+        let mut buf = vec![128u8; 8 * 8 * 4];
+        for px in buf.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        assert!(is_grayscale(&buf, &dims, 4));
+        // ±2 stays greyscale...
+        for (i, px) in buf.chunks_exact_mut(4).enumerate() {
+            px[0] = 128 + (i % 3) as u8;
+            px[1] = 128;
+            px[2] = 128;
+        }
+        assert!(is_grayscale(&buf, &dims, 4));
+        // ... one more level is a colour image.
+        buf[0] = 131;
+        assert!(!is_grayscale(&buf, &dims, 4));
     }
 
     #[test]
