@@ -71,6 +71,8 @@ export interface CreateVeilMarkOptions {
 }
 
 const MAX_U32 = 0xffffffff;
+/** Largest image the core accepts, in pixels (`veilmark_core::dims::MAX_PIXELS`). */
+const MAX_PIXELS = 1 << 26;
 
 function assertSeed(value: number, name: string): void {
   if (!Number.isInteger(value) || value < 0 || value > MAX_U32) {
@@ -138,6 +140,12 @@ function assertBufferLength(rgba: Uint8Array, width: number, height: number, fn:
 function prepareEmbed(rgba: Uint8Array, width: number, height: number, payload: Payload, fn: string): Uint8Array {
   ensureReady(fn);
   assertDimensions(width, height, fn);
+  const pixels = width * height;
+  if (pixels > MAX_PIXELS) {
+    throw new Error(
+      `E_IMAGE_TOO_LARGE: a ${width}x${height} image is ${pixels} pixels, more than the ${MAX_PIXELS}-pixel limit in ${fn}()`,
+    );
+  }
   assertBufferLength(rgba, width, height, fn);
   const bytes = toPayloadBytes(payload);
   if (bytes.length === 0) throw new Error('E_PAYLOAD: payload must not be empty');
