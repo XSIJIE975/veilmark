@@ -9,7 +9,7 @@ payload unless stated otherwise. **Your images differ** — run
 | Attack | standard | light | strong |
 |---|---|---|---|
 | PNG round trip | yes | yes | yes |
-| JPEG quality ≥ 32 | yes | — | yes |
+| JPEG quality ≥ 33 | yes | — | yes |
 | JPEG quality ≥ 24 | no | — | yes |
 | Brightness ×0.7 … 0.9 | yes | yes | yes |
 | Greyscale conversion (BT.601) | yes | yes | yes |
@@ -20,15 +20,17 @@ payload unless stated otherwise. **Your images differ** — run
 Notes:
 
 - **light** is for maximum invisibility, not for compression. With 18 bytes it
-  has no clean quality floor (q38 works, q39–40 fail, q41 works again).
-  Use it with payloads ≤ 8 bytes, or use standard.
-- **JPEG below the quality floor** (q < 32 at standard, q < 24 at strong),
+  has no clean quality floor below q45 (q38 works, q39–41 fail, q42 works,
+  q43–44 fail, q45+ works). Use it with payloads ≤ 8 bytes, or use standard.
+- **JPEG below the quality floor** (q < 33 at standard, q < 24 at strong),
   heavy blur, posterisation and down-scaling below ¼ resolution are outside
   the envelope.
 - **Brightness > 1.1** on an already bright image clips highlights and can
-  destroy the watermark.
-- **Greyscale images** are read from the luma plane only: a colour image
-  converted to greyscale still decodes (confidence ≈ 0.8).
+  destroy the watermark. A darkened neutral image is recovered by a decoder
+  retry (inverse scaling of the luma plane).
+- **Greyscale and neutral images** carry the watermark in the luma plane only,
+  so a colour image converted to greyscale still decodes (confidence ≈ 0.84);
+  use about √3 larger dimensions for the same redundancy.
 
 ## Geometry
 

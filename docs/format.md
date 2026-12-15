@@ -1,4 +1,4 @@
-# Format specification — VeilMark v1
+# Format specification — VeilMark v2
 
 This document defines the embedded signal precisely enough to write an
 independent decoder. Field order and numeric conventions are normative.
@@ -17,7 +17,8 @@ that every screenshot of the page carries an id.
 | `d1`, `d2` | f64 | QIM steps for `s0`, `s1` (`0 < d2 ≤ d1`); presets light 28/16, standard 36/20, strong 48/28 |
 | payload | bytes | 1..=256 |
 
-The format version is 1 (`VERSION` in the envelope).
+The format version is 2 (`VERSION` in the envelope). The decoder also
+accepts version 1 images (written before the neutral-content format).
 
 ## 2. Image geometry
 
@@ -33,6 +34,10 @@ The format version is 1 (`VERSION` in the envelope).
 
   Consequence: `block_num` is computed from the padded size, so a 1023×1023
   input pads to 1024×1024 and yields 16 384 blocks, not `⌊1023/8⌋² = 16 129`.
+- Chroma gate: for each 4×4 LL block, `energy = max(|U_LL − 255|, |V_LL − 255|)`
+  over its 16 samples of both chroma planes (a neutral block has U = V =
+  127.5, so its LL samples are all 255 and its energy is 0). A block with
+  `energy > 12` is coloured; a block with `energy ≤ 12` is neutral.
 
 ## 3. Per-block transform
 
@@ -57,11 +62,15 @@ s'    = the value among {base − d, base, base + d} nearest to s
 ```
 
 `cap` is `None` unless the block's mean luma `dct[0]/8 > 236`, in which case
-`cap = s0 + (252 − luma) · 8`. Blocks with luma `< 4` use the *lowest*
+`cap = s0 + (255 − luma) · 8`. Blocks with luma `< 4` use the *lowest*
 non-negative lattice point instead of the nearest. Both rules exist to keep
 the phase readable after 8-bit clipping on near-white and near-black blocks.
 They are deterministic functions of the block, so the decoder need not know
 them.
+
+The Y plane is embedded in every block. U and V are embedded only in
+coloured blocks (`energy > 12`, §2); a neutral block's U and V are left
+untouched. Version 1 images embedded U and V in every block.
 
 Reconstruct `A' = A + (s0' − s0)·u0 v0ᵀ + (s1' − s1)·u1 v1ᵀ`, invert the
 permutation, inverse DCT, write the block back.
@@ -74,10 +83,16 @@ m   = dist(r, 0.25) − dist(r, 0.75)  ∈ [−0.5, 0.5]   (circular distance)
 soft(block) = 0.75·m(s0) + 0.25·m(s1)
 ```
 
-The soft value is averaged over the three planes. If every pixel of the
-image is neutral within 2 levels (`max(R, G, B) − min(R, G, B) ≤ 2` for
-all pixels), the image is greyscale: its chroma planes carry no watermark,
-so the luma plane alone is used.
+For each block, compute the chroma energy of the received U/V LL block
+(§2). If `energy > 12`, average the soft values of the three planes;
+otherwise use the luma plane's soft value alone. A greyscale image has
+neutral blocks throughout, so it is read from Y only.
+
+After a failed verified read on a mostly neutral image (at least half the
+blocks neutral), a reference decoder may retry with the luma plane scaled by
+inverse brightness factors in `[0.5, 2.0]` (0.4 % steps, top score
+candidates decoded). Every candidate still passes the CRC gate; this is a
+decoder convenience, not part of the embedded signal.
 
 ## 5. Block parameter stream
 
@@ -96,7 +111,7 @@ whether dithering is applied (used by the A/B measurement mode).
 ## 6. Payload envelope and coding
 
 ```
-envelope = magic(0x564D, 16b) | version(1, 8b) | len(16b) | payload(len bytes)
+envelope = magic(0x564D, 16b) | version(2, 8b) | len(16b) | payload(len bytes)
            | zero padding to class size | CRC-16/CCITT-FALSE of all preceding bytes (16b)
 ```
 
@@ -123,7 +138,7 @@ The bit *transmitted at position* `k` is coded bit `perm[k]`:
 
 ```
 bits[k] = coded[perm[k]]
-block b carries bits[b mod coded_bits]     (all three planes, all repeats)
+block b carries bits[b mod coded_bits]     (Y every block; U/V coloured blocks; all repeats)
 ```
 
 (Decoding inverts this: `metrics[perm[k]] = observed[k]`.)
@@ -137,11 +152,12 @@ hard decision disagrees with the re-encoded payload.
 
 ## 7. Visual footprint
 
-With the standard strength the mean absolute pixel change on natural images
-is ≈ 1.5 / 255 (PSNR ≈ 40 dB). The cap rule (§4) keeps near-white blocks from
-clipping, but the lattice is still visible where there is no texture to hide
-it: measured on synthetic fills, the largest per-pixel change is ≈ 18 levels
-on pure white (255), ≈ 14 on a 240 fill, and ≤ 14 on a document-like page.
+With the standard strength the mean absolute pixel change on a
+document-like page is ≈ 1.3 / 255 (PSNR ≈ 43 dB). The cap rule (§4) and the
+chroma gate (§2) keep near-white and neutral blocks from clipping or
+tinting, but the lattice is still visible where there is no texture to hide
+it: measured on synthetic fills, the largest per-pixel change is ≈ 9 levels
+on pure white (255), ≈ 6 on a 240 fill, and ≤ 15 on a document-like page.
 Expect a faint 8-px lattice on large flat backgrounds; add texture or lower
 the strength if that matters.
 

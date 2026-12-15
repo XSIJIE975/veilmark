@@ -10,11 +10,11 @@
 |---|---|---|---|
 | `blockSeed` / `block_seed` | u32，`[0, 2³²−1]` 整数 | 必填 | 派生每个 4×4 块的 16 系数置换与两个抖动偏移 |
 | `payloadSeed` / `payload_seed` | 同上 | 必填 | 派生编码比特在整图上的散布置换 |
-| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM 格点步长。越大越鲁棒、越可见。**不是密钥**：两端最好一致，用别的设置也可能解出，只是置信度更低。预设：light 28/16（41.9 dB）、standard 36/20（40.1 dB，JPEG ≥ 32）、strong 48/28（37.3 dB，≥ 24）；自定义需 `d1 ≥ 8`、`4 ≤ d2 ≤ d1` |
+| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM 格点步长。越大越鲁棒、越可见。**不是密钥**：两端最好一致，用别的设置也可能解出，只是置信度更低。预设：light 28/16（45.3 dB）、standard 36/20（43.0 dB，JPEG ≥ 33）、strong 48/28（40.2 dB，≥ 24）；自定义需 `d1 ≥ 8`、`4 ≤ d2 ≤ d1` |
 | `payload` | `string`（UTF-8）或 `Uint8Array` | — | 1…256 **字节**。字符串按 UTF-8 编码，一个汉字 3 字节。位图水印见下 |
 | `width`、`height` | 正整数 | — | 像素。缓冲必须是 RGBA（`w*h*4`）。上限 2²⁶ 像素，且图要装得下载荷类别 |
 | `wasmUrl`（init） | URL / 字节 / Module | 同目录文件 | 特殊托管方式时才需要 |
-| `type`、`quality`（embedBlob） | `'image/png' \| 'image/jpeg'`，0…1 | `image/png` | 输出编码。**优先 PNG**：JPEG ≤ 30 可能在导出时就把水印毁掉 |
+| `type`、`quality`（embedBlob） | `'image/png' \| 'image/jpeg'`，0…1 | `image/png` | 输出编码。**优先 PNG**：JPEG ≤ 32 可能在导出时就把水印毁掉 |
 
 种子**不是密码**：它们在前端包里，任何人都能读到（见 `docs/security-model.md`）。它们只是把不同种子对做的水印区分开，防不了被改过的客户端。
 
