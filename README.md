@@ -220,29 +220,30 @@ by the command; this table is one captured run):
 
 | attack | dithered (VeilMark) | undithered (original lattice) |
 |---|---|---|
-| clean | ok (0.82) | ok (0.84) |
+| clean | ok (0.84) | ok (0.84) |
 | JPEG q = 90 / 75 / 60 / 50 / 40 | ok | ok |
 | JPEG q = 30, 20 | **not detected** | **not detected** |
 | resize ×0.8 / ×0.6 / ×0.5, no recovery | **not detected** | **not detected** |
-| brightness ×0.9 / ×0.7 | ok | ok |
+| brightness ×0.9 / ×0.7 | ok (0.87) / ok (0.80) | **not detected** |
 | brightness ×1.1 (highlights clip) | **not detected** | **not detected** |
-| greyscale (BT.601) | ok (0.81) | ok (0.83) |
-| salt & pepper 1 % | ok (0.75) | ok (0.76) |
-| occlusion 3 blocks × 15 % | ok (0.77) | ok (0.78) |
-| rotate 45° and back | ok (0.50) | ok (0.55) |
-| crop 10 % border, padded back | ok (0.53) | ok (0.56) |
-| crop 10 % height only / width only, padded back | ok (0.67) / ok (0.66) | ok (0.68) / ok (0.68) |
+| greyscale (BT.601) | ok (0.84) | ok (0.84) |
+| salt & pepper 1 % | ok (0.76) | ok (0.76) |
+| occlusion 3 blocks × 15 % | ok (0.78) | ok (0.77) |
+| rotate 45° and back | ok (0.48) | ok (0.52) |
+| crop 10 % border, padded back | ok (0.54) | ok (0.52) |
+| crop 10 % height only / width only, padded back | ok (0.67) / ok (0.67) | ok (0.65) / ok (0.66) |
 | crop 10 % + scale ×0.80 → `recover` (ncc 0.99) | ok (0.38) | – |
-| crop 10 % + scale ×1.25 → `recover` (ncc 0.99) | ok (0.45) | – |
+| crop 10 % + scale ×1.25 → `recover` (ncc 0.99) | ok (0.44) | – |
 
-`ok (c)` = payload recovered, `c` = confidence. Quality floors by strength:
-standard decodes from JPEG q ≥ 32 (q ≥ 28 with an 8-byte payload), strong from
-q ≥ 24; the light preset has no clean floor at 18 bytes. The JPEG sweep, the
-dead zone and the screen watermark's envelope are tabulated in
-[docs/robustness.md](docs/robustness.md).
+`ok (c)` = payload recovered, `c` = confidence. The undithered column is the
+plain lattice without the brightness retry. Quality floors by strength:
+standard decodes from JPEG q ≥ 33 (q ≥ 30 with an 8-byte payload), strong from
+q ≥ 24; the light preset decodes from q ≥ 45 at 18 bytes (non-monotonic
+below). The JPEG sweep, the dead zone and the screen watermark's envelope are
+tabulated in [docs/robustness.md](docs/robustness.md).
 
 Honest limits: **no** survival of resize/crop/rotation *without* recovery
-against the original; **no** survival of JPEG below the quality floor (q < 32
+against the original; **no** survival of JPEG below the quality floor (q < 33
 at standard, q < 24 at strong) or of photography of a screen; **no**
 protection against a modified client. The watermark is leak tracing, not
 access control — see [docs/security-model.md](docs/security-model.md).

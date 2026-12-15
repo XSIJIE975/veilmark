@@ -19,8 +19,11 @@ use std::fmt;
 
 /// Sync word: ASCII "VM". Doubles the CRC's rejection power on clean images.
 pub const MAGIC: u16 = 0x564D;
-/// Envelope format version this library writes (and accepts).
-pub const VERSION: u8 = 1;
+/// Envelope format version this library writes.
+pub const VERSION: u8 = 2;
+/// Oldest envelope version the decoder still accepts: version 1 images
+/// (written before the neutral-content format) remain readable.
+const MIN_VERSION: u8 = 1;
 /// `magic + version + len`, in bits.
 pub const HEADER_BITS: usize = 16 + 8 + 16;
 /// CRC field, in bits.
@@ -199,7 +202,7 @@ fn read_header(bits: &[u8]) -> Header {
     if u16::from_be_bytes([bytes[0], bytes[1]]) != MAGIC {
         return Header::Invalid(EnvelopeError::BadMagic);
     }
-    if bytes[2] != VERSION {
+    if bytes[2] < MIN_VERSION || bytes[2] > VERSION {
         return Header::Invalid(EnvelopeError::BadVersion);
     }
     let len = u16::from_be_bytes([bytes[3], bytes[4]]) as usize;
@@ -345,7 +348,7 @@ mod tests {
             Err(EnvelopeError::BadMagic)
         );
         let mut b = bytes.clone();
-        b[2] = 2;
+        b[2] = 3;
         assert_eq!(
             parse_info_bits(&bytes_to_bits(&b)),
             Err(EnvelopeError::BadVersion)
@@ -365,6 +368,23 @@ mod tests {
             Err(EnvelopeError::BadLengthField)
         );
         assert_eq!(parse_info_bits(&[0u8; 100]), Err(EnvelopeError::BadLength));
+    }
+
+    #[test]
+    fn accepts_the_older_envelope_version() {
+        // Version 1 images (before the neutral-content format) stay readable.
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&MAGIC.to_be_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(&3u16.to_be_bytes());
+        bytes.extend_from_slice(b"abc");
+        bytes.extend_from_slice(&[0u8; 5]);
+        let crc = crc16(&bytes);
+        bytes.extend_from_slice(&crc.to_be_bytes());
+        assert_eq!(
+            parse_info_bits(&bytes_to_bits(&bytes)),
+            Ok((b"abc".to_vec(), PayloadClass::S8))
+        );
     }
 
     #[test]

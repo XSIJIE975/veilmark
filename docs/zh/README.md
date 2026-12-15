@@ -55,7 +55,7 @@ const rgba = await embedInWorker(createWorker(), data, w, h, 'id-0000001', [1234
 
 - **跨域图片**必须 `crossorigin="anonymous"` 且服务端给 CORS 头，否则 canvas 被污染、读不到像素。
 - **CSP** 需放行 `'wasm-unsafe-eval'`（或 `'unsafe-eval'`，不推荐）。
-- **导出格式**：带水印图若以 JPEG ≤ 30 导出，水印在应用内就已经受损。要可溯源的导出用 PNG / WebP 无损，或 JPEG ≥ 75。
+- **导出格式**：带水印图若以 JPEG ≤ 32 导出，水印在应用内就已经受损。要可溯源的导出用 PNG / WebP 无损，或 JPEG ≥ 75。
 - **载荷**用不透明 ID，不要放个人信息。
 - **容量**：越短越稳。`veilmark inspect --size WxH` 查每种尺寸能放多少字节。
 - **页面截图**也可以在浏览器里读：`screenProbeBlob` / `screenProbeRgba`（与 CLI 同一个读取器；未命中返回 `detected = false` 与诊断，不抛错）。同步调用，建议放 Worker；周期未知且截图被缩放时可能耗时几十秒。见 `docs/adr/0005-screen-reader-in-wasm.md`。
@@ -89,8 +89,8 @@ veilmark screen-extract -i screenshot.jpg --block-seed 1234 --payload-seed 5678
 
 | 攻击 | 不靠原图 | 靠原图还原后 |
 |---|---|---|
-| PNG 往返 / JPEG ≥ 32 / 亮度 0.7–0.9 / 灰度转换（BT.601） / 椒盐 1% / 遮挡 ≤15%×3 / 旋转后回正 / 已知参数裁剪补回 | ✅ | — |
-| JPEG ≤ 30 | ❌（单调、可预期；见 `veilmark sweep`） | — |
+| PNG 往返 / JPEG ≥ 33 / 亮度 0.7–0.9 / 灰度转换（BT.601） / 椒盐 1% / 遮挡 ≤15%×3 / 旋转后回正 / 已知参数裁剪补回 | ✅ | — |
+| JPEG ≤ 32 | ❌（单调、可预期；见 `veilmark sweep`） | — |
 | 亮度 ×1.1（高光削顶） | ❌ | — |
 | 裁 10% + 缩放 0.5–2× | ❌ 网格错位 | ✅ 位置估计 ≤1 px（保留面积需 ≥ 60%） |
 | 未知角度旋转、翻拍屏幕 | ❌ | ❌ |
