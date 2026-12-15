@@ -28,7 +28,7 @@ VeilMark 把一个短标识（1–256 字节）藏进图像的低频结构，使
 | 命令行 | `veilmark`：`embed`、`extract`、`screen-tile`、`screen-extract`、`attack`、`robustness`、`recover`、`bench`、`inspect`、`sweep`、`gen` |
 | 性能（Node 24，单线程） | 1920×1080：嵌入 ≈ 100 ms，提取 ≈ 70 ms；320×240：约 4 ms / 3 ms |
 | wasm 体积 | 原始 ≈ 180 KB，gzip ≈ 78 KB |
-| 环境要求 | 浏览器：WebAssembly + ES2020；npm 包：Node ≥ 18；从源码构建：Rust 1.92（已钉住）——已发布的 crate 支持 1.84+ |
+| 环境要求 | 浏览器：WebAssembly + ES2020；npm 包：Node ≥ 18；从源码构建：Rust 1.84+（CI 使用 1.92） |
 
 ## 嵌入（前端）
 

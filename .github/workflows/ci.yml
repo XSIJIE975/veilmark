@@ -46,7 +46,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.84.0
       - uses: Swatinem/rust-cache@v2
       # `rust-version` in Cargo.toml is a promise; this job keeps it true.
-      - run: cargo check --workspace --all-targets --locked
+      # `+1.84.0` is explicit so a toolchain file in the checkout cannot
+      # override the action's default.
+      - run: cargo +1.84.0 check --workspace --all-targets --locked
 
   wasm:
     name: wasm bundle + size budget

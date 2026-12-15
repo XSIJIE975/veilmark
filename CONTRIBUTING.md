@@ -30,7 +30,7 @@ Questions about usage that are not bugs can be asked in an issue as well.
 
 | Tool | Version | Why |
 |---|---|---|
-| Rust | 1.92 (pinned in `rust-toolchain.toml`) | the pinned toolchain for CI; `rust-version` 1.84 is the minimum the crates promise |
+| Rust | 1.84+ (CI uses 1.92) | `rust-version` 1.84 is the minimum the crates promise |
 | `wasm32-unknown-unknown` target | — | `rustup target add wasm32-unknown-unknown` |
 | [wasm-pack](https://rustwasm.github.io/wasm-pack/) | 0.14+ | builds `web/pkg` |
 | Node.js | 20+ | `web/` build, smoke tests, release tooling |

@@ -6,7 +6,7 @@
 
 | 工具 | 版本 | 用途 |
 |---|---|---|
-| Rust | 1.92（`rust-toolchain.toml` 已钉住） | edition 2021、`f32::round_ties_even` |
+| Rust | 1.84+（CI 使用 1.92） | edition 2021、`f32::round_ties_even`；`rust-version` 1.84 是最低要求 |
 | `wasm32-unknown-unknown` target | — | 浏览器构建（`rustup target add wasm32-unknown-unknown`） |
 | wasm-pack | 0.14+ | 生成 `web/pkg`，并缓存匹配版本的 `wasm-bindgen` |
 | Node.js | 20+ | `web/` 构建、冒烟测试、wasm 测试 runner |
