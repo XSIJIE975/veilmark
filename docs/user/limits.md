@@ -12,6 +12,7 @@ payload unless stated otherwise. **Your images differ** — run
 | JPEG quality ≥ 32 | yes | — | yes |
 | JPEG quality ≥ 24 | no | — | yes |
 | Brightness ×0.7 … 0.9 | yes | yes | yes |
+| Greyscale conversion (BT.601) | yes | yes | yes |
 | Salt & pepper 1 % | yes | yes | yes |
 | Occlusion (3 boxes × 15 %) | yes | yes | yes |
 | Rotate 45° then rotate back | yes | yes | yes |
@@ -21,10 +22,13 @@ Notes:
 - **light** is for maximum invisibility, not for compression. With 18 bytes it
   has no clean quality floor (q38 works, q39–40 fail, q41 works again).
   Use it with payloads ≤ 8 bytes, or use standard.
-- **JPEG ≤ 20**, heavy blur, posterisation and down-scaling below ¼
-  resolution are outside the envelope.
+- **JPEG below the quality floor** (q < 32 at standard, q < 24 at strong),
+  heavy blur, posterisation and down-scaling below ¼ resolution are outside
+  the envelope.
 - **Brightness > 1.1** on an already bright image clips highlights and can
   destroy the watermark.
+- **Greyscale images** are read from the luma plane only: a colour image
+  converted to greyscale still decodes (confidence ≈ 0.8).
 
 ## Geometry
 

@@ -150,6 +150,10 @@ pub fn run_marked(
         });
     }
     both!(
+        "greyscale (BT.601)",
+        |i: &Rgb8| veilmark_attacks::grayscale(i)
+    );
+    both!(
         "salt & pepper 1%",
         |i: &Rgb8| veilmark_attacks::salt_pepper(i, 0.01, 7, [255; 3])
     );

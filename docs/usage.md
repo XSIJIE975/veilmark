@@ -341,8 +341,8 @@ back**, i.e. known-parameter restoration), `cropv:<f>` / `croph:<f>` (cut top
 and bottom / left and right only, pad back — the original project's vertical /
 horizontal crop),
 `croponly:<f>` (cut away — the shape `recover` undoes), `cropshift:<k>` (crop
-shifted by `k` px, padded at the original position), `brightness:<r>`,
-`salt:<r>`, `occlude:<f>`, `rotate:<deg>`.
+shifted by `k` px, padded at the original position), `brightness:<r>`, `gray`
+(greyscale, BT.601 luma), `salt:<r>`, `occlude:<f>`, `rotate:<deg>`.
 
 With `--original`, crop/scale attacks are undone by template matching first; a
 low NCC (< 0.50) prints a warning.
@@ -366,9 +366,10 @@ veilmark robustness -i original.png --payload "id-0000001|id-0001" \
 ```
 
 Embeds the payload into the *original*, runs the matrix (JPEG 90…20, resize,
-brightness, salt, occlusion, rotation, crop+pad, crop+scale+recover) and prints
-a table. `--compare-plain` embeds a second, undithered twin (the original
-lattice) and shows it side by side — this is the dead-zone demonstration.
+brightness, greyscale, salt, occlusion, rotation, crop+pad,
+crop+scale+recover) and prints a table. `--compare-plain` embeds a second,
+undithered twin (the original lattice) and shows it side by side — this is
+the dead-zone demonstration.
 
 ### sweep
 

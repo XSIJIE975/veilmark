@@ -210,6 +210,7 @@ equal('extractRgb (RGB8) finds the payload', wm.extractRgb(rgb, W, H).text, TEXT
 check('blockSoft returns capacity(w,h) metrics', wm.blockSoft(marked, W, H).length === 1200);
 
 // JS-side validation messages
+await assertRejects('image above the pixel limit -> E_IMAGE_TOO_LARGE', () => cjs.embedRgba(wm, new Uint8Array(0), 8193, 8192, TEXT), /^E_IMAGE_TOO_LARGE: a 8193x8192 image is 67117056 pixels, more than the 67108864-pixel limit/);
 await assertRejects('wrong buffer length -> E_BUFFER_LENGTH', () => cjs.embedRgba(wm, new Uint8Array(100), W, H, TEXT), /^E_BUFFER_LENGTH:/);
 await assertRejects('non-positive dims -> E_EMPTY_IMAGE', () => cjs.embedRgba(wm, new Uint8Array(0), -1, 5, TEXT), /^E_EMPTY_IMAGE:/);
 await assertRejects('empty payload -> E_PAYLOAD', () => cjs.embedRgba(wm, original, W, H, ''), /^E_PAYLOAD:/);

@@ -149,6 +149,7 @@ jobs:
           $V extract -i marked.png --block-seed 1234 --payload-seed 5678
           if $V extract -i original.png --block-seed 1234 --payload-seed 5678; then echo "clean image must not decode"; exit 1; fi
           $V attack -i marked.png -a jpeg:40 --block-seed 1234 --payload-seed 5678
+          $V attack -i marked.png -a gray --block-seed 1234 --payload-seed 5678
           $V attack -i marked.png -a croponly:0.1 -a resize:0.8 --original original.png --save restored.png --block-seed 1234 --payload-seed 5678
           # Exit code 3 ("not detected") is expected here: a bare crop breaks the
           # grid, and the point is to produce the input for `recover` below.

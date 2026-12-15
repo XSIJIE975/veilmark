@@ -74,7 +74,10 @@ m   = dist(r, 0.25) − dist(r, 0.75)  ∈ [−0.5, 0.5]   (circular distance)
 soft(block) = 0.75·m(s0) + 0.25·m(s1)
 ```
 
-The soft value is averaged over the three planes.
+The soft value is averaged over the three planes. If every pixel of the
+image is neutral within 2 levels (`max(R, G, B) − min(R, G, B) ≤ 2` for
+all pixels), the image is greyscale: its chroma planes carry no watermark,
+so the luma plane alone is used.
 
 ## 5. Block parameter stream
 

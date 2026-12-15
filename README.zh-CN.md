@@ -174,6 +174,7 @@ cargo install --locked --path crates/veilmark-cli
 | 缩放 ×0.8 / ×0.6 / ×0.5，不还原 | **未检测到** | **未检测到** |
 | 亮度 ×0.9 / ×0.7 | ok | ok |
 | 亮度 ×1.1（高光削顶） | **未检测到** | **未检测到** |
+| 灰度转换（BT.601） | ok (0.81) | ok (0.83) |
 | 椒盐 1% | ok (0.75) | ok (0.76) |
 | 遮挡 3 块 × 15% | ok (0.77) | ok (0.78) |
 | 旋转 45° 再转回 | ok (0.50) | ok (0.55) |
@@ -184,7 +185,7 @@ cargo install --locked --path crates/veilmark-cli
 
 `ok (c)` = 载荷恢复，`c` 为置信度。各强度的质量下限：standard 从 JPEG q ≥ 32 起能解（8 字节载荷 q ≥ 28），strong 从 q ≥ 24 起；light 在 18 字节下没有干净的下限。JPEG 扫描、死区与整页水印的实测包络见 [docs/robustness.md](docs/robustness.md)。
 
-要诚实说清的边界：**不靠原图**则不保证缩放/裁剪/旋转后可读；JPEG ≤ 15、翻拍屏幕不保证；客户端被改则无从防御。盲水印是泄露溯源，不是访问控制——见 [docs/security-model.md](docs/security-model.md)。
+要诚实说清的边界：**不靠原图**则不保证缩放/裁剪/旋转后可读；JPEG 低于质量下限（standard 为 q < 32，strong 为 q < 24）、翻拍屏幕不保证；客户端被改则无从防御。盲水印是泄露溯源，不是访问控制——见 [docs/security-model.md](docs/security-model.md)。
 
 ## 目录结构
 
