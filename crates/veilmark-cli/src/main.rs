@@ -315,7 +315,9 @@ fn engine(block_seed: u32, payload_seed: u32, strength: &str) -> Result<Watermar
 }
 
 fn engine_plain(block_seed: u32, payload_seed: u32, strength: &str) -> Result<Watermarker, String> {
-    Ok(engine(block_seed, payload_seed, strength)?.with_dither(false))
+    Ok(engine(block_seed, payload_seed, strength)?
+        .with_dither(false)
+        .with_brightness_retry(false))
 }
 
 fn print_report(report: &veilmark_core::ExtractReport, as_hex: bool) {
@@ -622,7 +624,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             let class = veilmark_core::PayloadClass::for_len(payload.len()).ok_or_else(|| {
                 format!("payload of {} bytes is empty or too large", payload.len())
             })?;
-            let wm = engine(block_seed, payload_seed, &strength)?;
+            let wm = engine(block_seed, payload_seed, &strength)?.with_brightness_retry(false);
             let plain = engine_plain(block_seed, payload_seed, &strength)?;
             let codeword = veilmark_core::conv::encode(&veilmark_core::payload::build_info_bits(
                 &payload, class,
