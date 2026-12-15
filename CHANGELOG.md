@@ -1,5 +1,44 @@
 # veilmark-workspace
 
+## 0.4.0
+
+### Minor Changes
+
+- 809f855: Format version 2 for neutral content:
+  
+  - **Per-block chroma gate.** Neutral blocks (greyscale, white backgrounds)
+    carry the watermark in the luma plane only, so they no longer get colour
+    mottling: a flat grey image goes from ΔE76 3.0 / 36.5 dB to 0.61 / 42.3 dB,
+    a document page from 40.1 to 43.0 dB, and a colour photo is unchanged.
+  - **Near-white cap.** The cap is now `s0 + (255 − luma) · 8` instead of
+    `252`, so pure white is no longer darkened: 32.9 dB → 38.7 dB, mean luma
+    250.5 → 252.6.
+  - **Decoder brightness retry.** On a mostly neutral image a failed verified
+    read retries inverse brightness factors (0.5–2.0, 0.4 % steps, CRC-gated),
+    so a darkened image still decodes. `Watermarker::with_brightness_retry(false)`
+    turns it off for measurements.
+  - **Compatibility:** the decoder accepts version 1 and 2 images; version 1
+    decoders reject version 2. Neutral content has one third of the samples
+    (white JPEG floor q38 → q32; use about √3 larger dimensions or shorter
+    payloads). Full numbers and trade-offs are in ADR-0011 and
+    `docs/robustness.md`.
+
+### Patch Changes
+
+- d7c9c2f: Two fixes found while reviewing the extraction path:
+  
+  - **Greyscale images are read from the luma plane only.** A colour image
+    converted to greyscale had its chroma planes averaged in as noise, dropping
+    the confidence from ≈ 0.85 to ≈ 0.3 (and losing the payload with some
+    luma weights). The decoder now detects a neutral image (`max − min ≤ 2` on
+    every pixel) and averages the luma plane alone. Colour images are read
+    exactly as before. `veilmark attack` accepts `gray`, and `veilmark
+    robustness` includes a greyscale row.
+  - **`E_IMAGE_TOO_LARGE` for oversized images in the JS wrappers.** An image
+    above the 67,108,864-pixel limit was reported as `E_IMAGE_TOO_SMALL`
+    because the capacity query returns 0 for both cases; `embedRgba` /
+    `embedRgbaInPlace` now name the real limit.
+
 ## 0.3.1
 
 ### Patch Changes
