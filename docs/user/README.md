@@ -67,7 +67,7 @@ hard-to-see tile instead (`screenTileBlob`); a screenshot is read back with
 2. **Keep the payload short.** 8–32 bytes is comfortable; 256 bytes is the
    hard maximum and survives much less. Prefer an id, not a sentence.
 3. **Export PNG when you can.** A JPEG at quality 20 destroys the watermark;
-   at quality ≥ 32 it usually survives.
+   at quality ≥ 33 it usually survives.
 
 ## Where to go next
 

@@ -46,7 +46,7 @@ the CLI remains the authoritative reader.
    Store it where the watermarked derivatives are stored, with the same
    access control.
 5. **Export formats matter.** If the application exports the watermarked
-   bitmap as JPEG ≤ 30, the watermark may already be gone *inside the
+   bitmap as JPEG ≤ 32, the watermark may already be gone *inside the
    application*. Prefer PNG / WebP-lossless for anything that must remain
    traceable.
 

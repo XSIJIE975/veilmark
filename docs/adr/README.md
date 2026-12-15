@@ -25,3 +25,4 @@ measurements, which is noted under the record's date.
 | [0008](0008-one-framework-agnostic-package.md) | One framework-agnostic npm package; frameworks get examples, not adapters | accepted |
 | [0009](0009-single-version-changeset-release.md) | One version number for the five crates and the npm package, managed by changesets | accepted |
 | [0010](0010-mit-license-no-cla.md) | MIT licence, no contributor licence agreement, upstream attribution kept | accepted |
+| [0011](0011-neutral-content-format.md) | Neutral-content format: per-block chroma gate, near-white cap, brightness retry; format version 2 | accepted |

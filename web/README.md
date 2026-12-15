@@ -9,7 +9,7 @@ this package is a zero-runtime-dependency JS layer around the wasm-bindgen build
 
 - Works with Vite / webpack / Rollup (ESM), Node ≥ 18 (CommonJS), or a plain `<script>` tag (single file, wasm inlined).
 - Canvas, `Blob`, URL, `ImageBitmap` and `OffscreenCanvas` helpers, plus an off-main-thread **worker** API.
-- Same deterministic behaviour as the CLI: `standard` survives JPEG ≥ 32 on the test page, `light` ≈ 41.9 dB PSNR.
+- Same deterministic behaviour as the CLI: `standard` survives JPEG ≥ 33 on the test page, `light` ≈ 45.3 dB PSNR.
 - **Screen watermark**: one 256×256 tile to repeat over the viewport; every screenshot of the page then carries a four-byte id that can still be read after cropping, downscaling and JPEG compression. Build the tile with `screenTileBlob` / `screenTileRgba`, read a screenshot back with `screenProbeBlob` / `screenProbeRgba` (0.3.0).
 
 Full documentation lives in the repository: [user guide](https://github.com/XSIJIE975/veilmark/blob/main/docs/user/README.md),
@@ -258,7 +258,7 @@ The runtime itself does not use `Symbol.dispose`.
 
 常用 API：`createVeilMark({ blockSeed, payloadSeed, strength })` 创建引擎（`strength` 可选 `light / standard / strong` 或自定义 `{ d1, d2 }`）；`embedCanvas / extractCanvas` 就地处理 canvas，`embedBlob / extractBlob` 处理图片文件（默认输出 PNG，可指定 JPEG 与质量），`embedUrl / extractUrl` 通过 `fetch(..., { mode: 'cors' })` 取图；大图建议用 `createWorker()` + `embedInWorker / extractInWorker` 在 Worker 中处理（默认 transfer 像素缓冲区，零拷贝但会 detach 输入）。错误以 `Error` 抛出，`message` 以稳定错误码开头（`E_NOT_DETECTED` 未检测到水印 / 密钥不符，`E_IMAGE_TOO_SMALL` 图片过小，`E_PAYLOAD` 载荷超长，`E_BUFFER_LENGTH` 缓冲区长度不符，`E_STRENGTH` 强度参数非法等），可用 `getErrorCode(err)` 取码。
 
-注意事项：跨域图片必须加 `crossorigin="anonymous"` 且服务端返回 CORS 头，否则 canvas 被污染无法读取像素；CSP 需放行 `script-src 'wasm-unsafe-eval'`（内联 Worker 还需 `worker-src blob:`）；载荷 1–256 字节，320×240 图片最多 64 字节，最小约 128×128；`standard` 强度在测试页上可抗 JPEG ≥ 32。
+注意事项：跨域图片必须加 `crossorigin="anonymous"` 且服务端返回 CORS 头，否则 canvas 被污染无法读取像素；CSP 需放行 `script-src 'wasm-unsafe-eval'`（内联 Worker 还需 `worker-src blob:`）；载荷 1–256 字节，320×240 图片最多 64 字节，最小约 128×128；`standard` 强度在测试页上可抗 JPEG ≥ 33。
 
 ## Contributing
 

@@ -14,11 +14,11 @@ watermark back.
 |---|---|---|---|
 | `blockSeed` / `block_seed` | u32, integer in `[0, 2³²−1]` | — (required) | Key that derives, per 4×4 block, the shuffle of the 16 DCT coefficients and the two dither offsets. |
 | `payloadSeed` / `payload_seed` | u32, same range | — (required) | Key that derives the permutation scattering the coded bits across the image. |
-| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM lattice steps. Bigger = more robust, more visible. **Not a key**: both sides should agree, though another setting may still decode with lower confidence. Presets: light 28/16 (41.9 dB), standard 36/20 (40.1 dB, survives JPEG ≥ 32), strong 48/28 (37.3 dB, ≥ 24). Custom: `d1 ≥ 8`, `4 ≤ d2 ≤ d1`. |
+| `strength` | `'light' \| 'standard' \| 'strong' \| {d1, d2}` | `standard` | QIM lattice steps. Bigger = more robust, more visible. **Not a key**: both sides should agree, though another setting may still decode with lower confidence. Presets: light 28/16 (45.3 dB), standard 36/20 (43.0 dB, survives JPEG ≥ 33), strong 48/28 (40.2 dB, ≥ 24). Custom: `d1 ≥ 8`, `4 ≤ d2 ≤ d1`. |
 | `payload` | `string` (UTF-8) or `Uint8Array` | — | 1…256 **bytes**. A string is encoded as UTF-8, so a Chinese character costs 3 bytes. For a bitmap see below. |
 | `width`, `height` | integer > 0 | — | Pixels. The buffer must be RGBA (`width*height*4`). Caps: 2²⁶ pixels, and the image must be big enough for the payload class. |
 | `wasmUrl` (init) | URL / bytes / Module | bundled file | Where to load the wasm from; only needed for exotic hosting. |
-| `type`, `quality` (`embedBlob`) | `'image/png' \| 'image/jpeg'`, 0…1 | `image/png` | Output encoding. **Prefer PNG**: JPEG ≤ 30 can destroy the watermark before it leaves your app. |
+| `type`, `quality` (`embedBlob`) | `'image/png' \| 'image/jpeg'`, 0…1 | `image/png` | Output encoding. **Prefer PNG**: JPEG ≤ 32 can destroy the watermark before it leaves your app. |
 
 What the seeds are *not*: they are not passwords. They live in the client
 bundle and anyone can read them (`docs/security-model.md`). They keep
