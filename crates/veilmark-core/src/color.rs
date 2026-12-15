@@ -1,7 +1,8 @@
 //! BT.601 YUV conversion on `f32` pixels in `[0, 255]`.
 //!
-//! The watermark lives in all three planes, so the conversion must be
-//! exactly reversible up to rounding: `YUV2RGB(RGB2YUV(x)) ≈ x`.
+//! The watermark lives in the luma plane and, on coloured blocks, in the
+//! chroma planes, so the conversion must be exactly reversible up to
+//! rounding: `YUV2RGB(RGB2YUV(x)) ≈ x`.
 
 /// RGB → YUV (U and V are offset by 0.5 so they stay in `[0, 1]`-scaled
 /// range for 8-bit input, i.e. centred at 127.5).

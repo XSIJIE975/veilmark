@@ -171,6 +171,7 @@ pub struct Watermarker {
     keys: Keys,
     strength: Strength,
     dither: bool,
+    brightness_retry: bool,
     cache: RefCell<Option<(usize, bool, Arc<BlockParams>)>>,
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     bands: Option<usize>,
@@ -188,6 +189,7 @@ impl Watermarker {
             keys,
             strength,
             dither: true,
+            brightness_retry: true,
             cache: RefCell::new(None),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             bands: None,
@@ -228,6 +230,17 @@ impl Watermarker {
     #[must_use]
     pub fn with_dither(mut self, on: bool) -> Self {
         self.dither = on;
+        self
+    }
+
+    /// Enables or disables the brightness-inverse retry on a failed verified
+    /// read (default on). The retry only runs on mostly neutral images and
+    /// only when the scale scan sees a coherent peak; turn it off for
+    /// measurements that isolate the plain QIM decoder, such as the JPEG
+    /// sweep and the undithered comparison twin.
+    #[must_use]
+    pub fn with_brightness_retry(mut self, on: bool) -> Self {
+        self.brightness_retry = on;
         self
     }
 
@@ -330,11 +343,39 @@ impl Watermarker {
 
         let params = self.params(dims.block_num);
         let mut planes = build_planes(buf, &dims, stride);
-        for plane in &mut planes {
-            let (ll, lh, hl, hh) = dwt::dwt2_full(plane, dims.pad_w as usize, dims.pad_h as usize);
-            let mut ll = ll;
-            embed_ll(&mut ll, &dims, &bits, &params, &self.strength, self.bands());
-            *plane = dwt::idwt2(&ll, &lh, &hl, &hh, dims.pad_w as usize, dims.pad_h as usize);
+        let (pw, ph) = (dims.pad_w as usize, dims.pad_h as usize);
+        let mut bands: [_; 3] = std::array::from_fn(|i| dwt::dwt2_full(&planes[i], pw, ph));
+        let chroma = chroma_mask_ll(&bands[1].0, &bands[2].0, &dims);
+        embed_ll(
+            &mut bands[0].0,
+            &dims,
+            &bits,
+            &params,
+            &self.strength,
+            self.bands(),
+            None,
+        );
+        embed_ll(
+            &mut bands[1].0,
+            &dims,
+            &bits,
+            &params,
+            &self.strength,
+            self.bands(),
+            Some(&chroma),
+        );
+        embed_ll(
+            &mut bands[2].0,
+            &dims,
+            &bits,
+            &params,
+            &self.strength,
+            self.bands(),
+            Some(&chroma),
+        );
+        for i in 0..3 {
+            let (ll, lh, hl, hh) = &bands[i];
+            planes[i] = dwt::idwt2(ll, lh, hl, hh, pw, ph);
         }
         write_planes(&planes, &dims, stride, buf);
         Ok(())
@@ -384,7 +425,7 @@ impl Watermarker {
     }
 
     /// Per-LL-block soft metric (mean over the channels read: three for a
-    /// colour image, luma only for a greyscale one), in `[-0.5, 0.5]`;
+    /// coloured block, luma only for a neutral one), in `[-0.5, 0.5]`;
     /// positive blocks read as 1. Diagnostics only.
     ///
     /// # Errors
@@ -399,14 +440,12 @@ impl Watermarker {
         }
         let planes = build_planes(rgba, &dims, 4);
         let params = self.params(dims.block_num);
-        let luma_only = is_grayscale(rgba, &dims, 4);
         Ok(block_soft(
             &planes,
             &dims,
             &params,
             &self.strength,
             self.bands(),
-            luma_only,
         ))
     }
 
@@ -436,16 +475,65 @@ impl Watermarker {
         }
         let planes = build_planes(buf, &dims, stride);
         let params = self.params(dims.block_num);
-        let luma_only = is_grayscale(buf, &dims, stride);
-        let soft = block_soft(
-            &planes,
-            &dims,
-            &params,
-            &self.strength,
-            self.bands(),
-            luma_only,
-        );
-        self.decode_mode(&soft, &dims, best_effort)
+        let soft = block_soft(&planes, &dims, &params, &self.strength, self.bands());
+        match self.decode_mode(&soft, &dims, best_effort) {
+            Ok(report) => Ok(report),
+            Err(Error::NotDetected { best_margin })
+                if self.brightness_retry
+                    && !best_effort
+                    && best_margin.unwrap_or(0.0) >= SCALE_MIN_MARGIN
+                    && mostly_neutral(&planes, &dims) =>
+            {
+                if let Some(report) = self.extract_with_brightness_scales(&planes, &dims, &params) {
+                    return Ok(report);
+                }
+                Err(Error::NotDetected { best_margin })
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Second pass for a mostly neutral image whose plain read failed: try
+    /// inverse brightness factors on the luma plane. A global brightness
+    /// change multiplies every DCT coefficient — and therefore both singular
+    /// values of every block — by the same factor, so the singular values are
+    /// computed once and the phase metrics for a candidate factor are cheap.
+    fn extract_with_brightness_scales(
+        &self,
+        planes: &[Vec<f32>; 3],
+        dims: &Dims,
+        params: &BlockParams,
+    ) -> Option<ExtractReport> {
+        let sv = y_singular_values(planes, dims, params);
+        let mut scored: Vec<(f32, f32)> = Vec::new();
+        let mut beta = SCALE_MIN;
+        while beta <= SCALE_MAX {
+            scored.push((scale_score(&sv, params, &self.strength, beta), beta));
+            beta *= SCALE_STEP;
+        }
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // A real brightness-shifted watermark peaks at a mean |soft| of
+        // ≈ 0.34–0.40; an unwatermarked or compression-destroyed image stays
+        // near the random-phase floor (≈ 0.20–0.23). Only scan further when
+        // the peak clears that gap.
+        if scored[0].0 < SCALE_MIN_SCORE {
+            return None;
+        }
+        let mut tried: Vec<f32> = Vec::new();
+        for &(_, beta) in &scored {
+            if tried.len() == SCALE_CANDIDATES {
+                break;
+            }
+            if tried.iter().any(|&t| (t - beta).abs() < 0.01) {
+                continue;
+            }
+            tried.push(beta);
+            let soft = soft_from_singular(&sv, params, &self.strength, beta);
+            if let Ok(report) = self.decode_mode(&soft, dims, false) {
+                return Some(report);
+            }
+        }
+        None
     }
 
     /// Diagnostics: the de-interleaved, repeat-averaged soft metric of every
@@ -509,15 +597,7 @@ impl Watermarker {
         }
         let planes = build_planes(buf, &dims, stride);
         let params = self.params(dims.block_num);
-        let luma_only = is_grayscale(buf, &dims, stride);
-        let soft = block_soft(
-            &planes,
-            &dims,
-            &params,
-            &self.strength,
-            self.bands(),
-            luma_only,
-        );
+        let soft = block_soft(&planes, &dims, &params, &self.strength, self.bands());
         Ok(self.metrics_for_class(&soft, class))
     }
 
@@ -673,36 +753,141 @@ pub fn min_image_for_payload(payload_len: usize) -> Result<(u32, u32)> {
 // planes
 // --------------------------------------------------------------------------
 
-/// Channel spread (`max − min` over R, G, B) at or below which an image
-/// counts as greyscale. It covers the ±1 rounding of a greyscale image
-/// saved as an RGB JPEG; a colour image carries far more spread — the
-/// watermark alone moves the channels by up to ~20 levels on a flat grey
-/// block.
-const GREY_TOLERANCE: u8 = 2;
-
-/// Whether every pixel of `src` is neutral within [`GREY_TOLERANCE`].
+/// Chroma-energy threshold in LL space for the per-block chroma gate.
 ///
-/// A greyscale image has no watermark in its chroma planes: a colour image
-/// converted to greyscale has U = V = 127.5 everywhere, so averaging those
-/// planes into the soft metric only dilutes the luma signal (confidence
-/// drops from ≈ 0.85 to ≈ 0.3). Extraction therefore uses the luma plane
-/// alone on such images; colour images are read from all three planes as
-/// before.
-fn is_grayscale(src: &[u8], dims: &Dims, stride: usize) -> bool {
-    let (w, h) = (dims.w as usize, dims.h as usize);
-    for row in 0..h {
-        let row_start = row * w * stride;
-        for col in 0..w {
-            let i = row_start + col * stride;
-            let (r, g, b) = (src[i], src[i + 1], src[i + 2]);
-            let max = r.max(g).max(b);
-            let min = r.min(g).min(b);
-            if max - min > GREY_TOLERANCE {
-                return false;
+/// A neutral block has U = V = 127.5, so its LL samples are all 255 and the
+/// energy below is 0. The energy is the largest `|LL − 255|` over the
+/// block's 16 samples of both chroma planes. Blocks above the threshold are
+/// coloured and carry the watermark in U and V as well as Y; neutral blocks
+/// carry it in Y only, so greyscale and white-background content gets no
+/// chroma noise. The same threshold is used to read the blocks back: a
+/// block that was skipped stays neutral, a block that was embedded is
+/// pushed above the threshold by the watermark itself.
+const CHROMA_THRESHOLD: f32 = 12.0;
+
+/// Per-block chroma gate: `true` = the block carries the watermark in U/V.
+fn chroma_mask_ll(llu: &[f32], llv: &[f32], dims: &Dims) -> Vec<bool> {
+    let (ca_w, bw, bh) = (dims.ca_w as usize, dims.bw as usize, dims.bh as usize);
+    let mut mask = vec![false; dims.block_num];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let base = by * 4 * ca_w + bx * 4;
+            let mut energy = 0f32;
+            for r in 0..4 {
+                let row = base + r * ca_w;
+                for c in 0..4 {
+                    energy = energy
+                        .max((llu[row + c] - 255.0).abs())
+                        .max((llv[row + c] - 255.0).abs());
+                }
             }
+            mask[by * bw + bx] = energy > CHROMA_THRESHOLD;
         }
     }
-    true
+    mask
+}
+
+/// Smallest direct-read signal margin worth a brightness-scale retry. A
+/// global brightness change leaves the phases coherent (margin ≳ 0.2);
+/// compression damage at the failure edge drops it lower.
+const SCALE_MIN_MARGIN: f32 = 0.2;
+/// Smallest scale-scan peak worth decoding: a brightness-shifted watermark
+/// reaches ≈ 0.34–0.40, random phases stay near 0.20–0.23.
+const SCALE_MIN_SCORE: f32 = 0.30;
+/// Range and ratio of the brightness-inverse search: 0.4 % steps, because
+/// the dominant flat blocks alias every ~2 % in scale.
+const SCALE_MIN: f32 = 0.5;
+const SCALE_MAX: f32 = 2.0;
+const SCALE_STEP: f32 = 1.004;
+/// Distinct scale candidates decoded after the score scan.
+const SCALE_CANDIDATES: usize = 8;
+
+/// Whether at least half the blocks are neutral (the chroma gate is off).
+/// Only such images can lose brightness robustness to the luma-only read.
+fn mostly_neutral(planes: &[Vec<f32>; 3], dims: &Dims) -> bool {
+    let (pw, ph) = (dims.pad_w as usize, dims.pad_h as usize);
+    let llu = dwt::dwt2_ll(&planes[1], pw, ph);
+    let llv = dwt::dwt2_ll(&planes[2], pw, ph);
+    let coloured = chroma_mask_ll(&llu, &llv, dims)
+        .iter()
+        .filter(|&&c| c)
+        .count();
+    coloured * 2 <= dims.block_num
+}
+
+/// Singular values `(s0, s1)` of the shuffled DCT of every luma block.
+fn y_singular_values(planes: &[Vec<f32>; 3], dims: &Dims, params: &BlockParams) -> Vec<(f32, f32)> {
+    let (pw, ph) = (dims.pad_w as usize, dims.pad_h as usize);
+    let ll = dwt::dwt2_ll(&planes[0], pw, ph);
+    let (ca_w, bw, bh) = (dims.ca_w as usize, dims.bw as usize, dims.bh as usize);
+    let mut out = vec![(0f32, 0f32); dims.block_num];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let base = by * 4 * ca_w + bx * 4;
+            let mut block = [0f32; 16];
+            for r in 0..4 {
+                let row = base + r * ca_w;
+                block[r * 4..r * 4 + 4].copy_from_slice(&ll[row..row + 4]);
+            }
+            let i = by * bw + bx;
+            let dct = dct::dct4(&block);
+            let shuf = &params.shuffle[i];
+            let mut a = [0f64; 16];
+            for (j, a_j) in a.iter_mut().enumerate() {
+                *a_j = dct[shuf[j] as usize];
+            }
+            let (s0, s1) = svd::svd_top2_values(&a);
+            out[i] = (s0 as f32, s1 as f32);
+        }
+    }
+    out
+}
+
+/// Mean `|soft|` over the luma blocks at brightness factor `beta`: peaks
+/// where the scaled singular values sit on the QIM lattice.
+fn scale_score(sv: &[(f32, f32)], params: &BlockParams, st: &Strength, beta: f32) -> f32 {
+    let mut sum = 0f64;
+    let beta = f64::from(beta);
+    for (i, &(s0, s1)) in sv.iter().enumerate() {
+        let m0 = qim::soft_metric(qim::extract_frac(
+            f64::from(s0) * beta,
+            st.d1,
+            params.delta0[i],
+        ));
+        let m1 = qim::soft_metric(qim::extract_frac(
+            f64::from(s1) * beta,
+            st.d2,
+            params.delta1[i],
+        ));
+        sum += (0.75 * m0 + 0.25 * m1).abs();
+    }
+    (sum / sv.len() as f64) as f32
+}
+
+/// Soft metric of every block from its singular values scaled by `beta`.
+fn soft_from_singular(
+    sv: &[(f32, f32)],
+    params: &BlockParams,
+    st: &Strength,
+    beta: f32,
+) -> Vec<f32> {
+    let beta = f64::from(beta);
+    sv.iter()
+        .enumerate()
+        .map(|(i, &(s0, s1))| {
+            let m0 = qim::soft_metric(qim::extract_frac(
+                f64::from(s0) * beta,
+                st.d1,
+                params.delta0[i],
+            ));
+            let m1 = qim::soft_metric(qim::extract_frac(
+                f64::from(s1) * beta,
+                st.d2,
+                params.delta1[i],
+            ));
+            (0.75 * m0 + 0.25 * m1) as f32
+        })
+        .collect()
 }
 
 /// Splits an interleaved buffer into padded Y, U and V planes. Odd sizes are
@@ -812,18 +997,14 @@ fn embed_block(block: &mut [f32; 16], params: &BlockParams, i: usize, st: &Stren
     }
     let sv = svd::svd_top2(&a);
     // A DC-dominated block of mean luma m has DC = 8m in LL space. Near white
-    // there is no headroom upwards: keep the new singular values below the
-    // point where the block would clip at 255 (±2 levels of slack for the
-    // higher-frequency part of the s1 term).
-    let cap = {
-        let luma = dct[0] / 8.0;
-        if luma > 236.0 {
-            Some(sv.s0 + (252.0 - luma) * 8.0)
-        } else {
-            None
-        }
-    };
+    // there is no headroom upwards: keep the new singular values at or below
+    // the current s0 (cap = s0 + (255 − luma)·8, i.e. one level per 8 units).
     let luma = dct[0] / 8.0;
+    let cap = if luma > 236.0 {
+        Some(sv.s0 + (255.0 - luma) * 8.0)
+    } else {
+        None
+    };
     let s0 = if luma < 4.0 {
         qim::embed_value_lowest(sv.s0, d1, delta0, bit)
     } else {
@@ -911,6 +1092,7 @@ fn embed_ll(
     params: &BlockParams,
     st: &Strength,
     bands: usize,
+    mask: Option<&[bool]>,
 ) {
     let (ca_w, bw) = (dims.ca_w as usize, dims.bw as usize);
     #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
@@ -928,18 +1110,17 @@ fn embed_ll(
                 s.spawn(move || {
                     for by in 0..band_bh {
                         for bx in 0..bw {
-                            embed_block_at(
-                                band,
-                                ca_w,
-                                BlockPos {
-                                    bx,
-                                    by,
-                                    i: (by0 + by) * bw + bx,
-                                },
-                                bits,
-                                params,
-                                st,
-                            );
+                            let i = (by0 + by) * bw + bx;
+                            if mask.is_none_or(|m| m[i]) {
+                                embed_block_at(
+                                    band,
+                                    ca_w,
+                                    BlockPos { bx, by, i },
+                                    bits,
+                                    params,
+                                    st,
+                                );
+                            }
                         }
                     }
                 });
@@ -950,18 +1131,10 @@ fn embed_ll(
     let bh = dims.bh as usize;
     for by in 0..bh {
         for bx in 0..bw {
-            embed_block_at(
-                ll,
-                ca_w,
-                BlockPos {
-                    bx,
-                    by,
-                    i: by * bw + bx,
-                },
-                bits,
-                params,
-                st,
-            );
+            let i = by * bw + bx;
+            if mask.is_none_or(|m| m[i]) {
+                embed_block_at(ll, ca_w, BlockPos { bx, by, i }, bits, params, st);
+            }
         }
     }
 }
@@ -972,17 +1145,27 @@ fn block_soft(
     params: &BlockParams,
     st: &Strength,
     bands: usize,
-    luma_only: bool,
 ) -> Vec<f32> {
-    let mut acc = vec![0f32; dims.block_num];
-    let used = if luma_only { &planes[..1] } else { &planes[..] };
-    for plane in used {
-        let ll = dwt::dwt2_ll(plane, dims.pad_w as usize, dims.pad_h as usize);
-        accumulate_ll(&ll, dims, params, st, &mut acc, bands);
+    let pw = dims.pad_w as usize;
+    let ph = dims.pad_h as usize;
+    let lls: [Vec<f32>; 3] = std::array::from_fn(|i| dwt::dwt2_ll(&planes[i], pw, ph));
+    let chroma = chroma_mask_ll(&lls[1], &lls[2], dims);
+    let mut y = vec![0f32; dims.block_num];
+    accumulate_ll(&lls[0], dims, params, st, &mut y, bands);
+    if !chroma.iter().any(|&c| c) {
+        return y;
     }
-    let planes_read = if luma_only { 1.0 } else { 3.0 };
-    for v in &mut acc {
-        *v /= planes_read;
+    let mut u = vec![0f32; dims.block_num];
+    accumulate_ll(&lls[1], dims, params, st, &mut u, bands);
+    let mut v = vec![0f32; dims.block_num];
+    accumulate_ll(&lls[2], dims, params, st, &mut v, bands);
+    let mut acc = vec![0f32; dims.block_num];
+    for i in 0..dims.block_num {
+        acc[i] = if chroma[i] {
+            (y[i] + u[i] + v[i]) / 3.0
+        } else {
+            y[i]
+        };
     }
     acc
 }
@@ -1374,9 +1557,8 @@ mod tests {
 
     #[test]
     fn greyscale_source_images_still_round_trip() {
-        // A greyscale image watermarked with the 0.3 format carries chroma
-        // noise (spread > tolerance), so extraction still reads all three
-        // planes and finds the watermark it embedded.
+        // A greyscale source is neutral: the format skips its chroma planes,
+        // so the watermarked copy stays neutral and reads from Y alone.
         let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
         let grey: Vec<u8> = (0..(320 * 240))
             .flat_map(|i| {
@@ -1385,29 +1567,90 @@ mod tests {
             })
             .collect();
         let marked = wm.embed_rgba(&grey, 320, 240, b"grey-src").unwrap();
-        assert!(!is_grayscale(&marked, &Dims::new(320, 240).unwrap(), 4));
+        assert!(marked.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
         let r = wm.extract_rgba(&marked, 320, 240).unwrap();
         assert_eq!(r.payload, b"grey-src");
     }
 
     #[test]
-    fn greyscale_detection_tolerates_jpeg_rounding() {
+    fn chroma_mask_separates_neutral_from_coloured_blocks() {
         let dims = Dims::new(8, 8).unwrap();
-        let mut buf = vec![128u8; 8 * 8 * 4];
-        for px in buf.chunks_exact_mut(4) {
-            px[3] = 255;
+        let neutral = vec![255f32; 16];
+        assert!(!chroma_mask_ll(&neutral, &neutral, &dims)[0]);
+        // A coloured block has U/V LL samples away from the neutral 255.
+        let mut coloured = neutral.clone();
+        coloured[0] = 255.0 + CHROMA_THRESHOLD + 1.0;
+        assert!(chroma_mask_ll(&coloured, &neutral, &dims)[0]);
+        let mut edge = neutral.clone();
+        edge[0] = 255.0 + CHROMA_THRESHOLD;
+        assert!(!chroma_mask_ll(&edge, &neutral, &dims)[0]);
+    }
+
+    #[test]
+    fn neutral_images_get_no_chroma_noise() {
+        let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
+        let grey = vec![128u8; 320 * 240 * 4];
+        let marked = wm.embed_rgba(&grey, 320, 240, b"grey").unwrap();
+        assert!(
+            marked.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]),
+            "a neutral image must stay neutral"
+        );
+        let r = wm.extract_rgba(&marked, 320, 240).unwrap();
+        assert_eq!(r.payload, b"grey");
+        assert!(r.confidence > 0.7, "confidence {}", r.confidence);
+    }
+
+    #[test]
+    fn brightness_scale_fallback_recovers_a_darkened_neutral_image() {
+        let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
+        let grey: Vec<u8> = (0..(320 * 240))
+            .flat_map(|i| {
+                let y = ((i * 37) % 256) as u8;
+                [y, y, y, 255]
+            })
+            .collect();
+        let marked = wm.embed_rgba(&grey, 320, 240, b"dark").unwrap();
+        for ratio in [0.7f64, 0.9] {
+            let darkened: Vec<u8> = marked
+                .chunks_exact(4)
+                .flat_map(|p| {
+                    let s =
+                        |c: u8| (f64::from(c) * ratio).round_ties_even().clamp(0.0, 255.0) as u8;
+                    [s(p[0]), s(p[1]), s(p[2]), p[3]]
+                })
+                .collect();
+            let r = wm
+                .extract_rgba(&darkened, 320, 240)
+                .unwrap_or_else(|e| panic!("ratio {ratio}: {e}"));
+            assert_eq!(r.payload, b"dark", "ratio {ratio}");
         }
-        assert!(is_grayscale(&buf, &dims, 4));
-        // ±2 stays greyscale...
-        for (i, px) in buf.chunks_exact_mut(4).enumerate() {
-            px[0] = 128 + (i % 3) as u8;
-            px[1] = 128;
-            px[2] = 128;
-        }
-        assert!(is_grayscale(&buf, &dims, 4));
-        // ... one more level is a colour image.
-        buf[0] = 131;
-        assert!(!is_grayscale(&buf, &dims, 4));
+    }
+
+    #[test]
+    fn brightness_retry_can_be_disabled_for_measurements() {
+        let wm = Watermarker::new(keys(), Strength::STANDARD).unwrap();
+        let grey: Vec<u8> = (0..(640 * 480))
+            .flat_map(|i| {
+                let y = ((i * 37) % 256) as u8;
+                [y, y, y, 255]
+            })
+            .collect();
+        let marked = wm.embed_rgba(&grey, 640, 480, b"dark").unwrap();
+        let darkened: Vec<u8> = marked
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let s = |c: u8| (f64::from(c) * 0.7).round_ties_even().clamp(0.0, 255.0) as u8;
+                [s(p[0]), s(p[1]), s(p[2]), p[3]]
+            })
+            .collect();
+        assert!(wm.extract_rgba(&darkened, 640, 480).is_ok());
+        let off = Watermarker::new(keys(), Strength::STANDARD)
+            .unwrap()
+            .with_brightness_retry(false);
+        assert!(matches!(
+            off.extract_rgba(&darkened, 640, 480),
+            Err(Error::NotDetected { .. })
+        ));
     }
 
     #[test]
